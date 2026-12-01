@@ -1,5 +1,5 @@
 /*
- * Net Drama Shorts plugini (02 IPTV, 2026-12-02, 1.0.0). Kısa dikey dizilerin (ReelShort, DramaBox, NetShort...) Türkçe
+ * Net Drama Shorts plugini (02 IPTV, 2026-12-02, 1.0.2). Kısa dikey dizilerin (ReelShort, DramaBox, NetShort...) Türkçe
  * sitesi (netdramaizle.com). Ücretsiz ve üyeliksiz, çok geniş arşiv (~43.000 dizi). Altyazı videonun içine gömülü.
  *
  * Video adresi iki adımda alınır (sitenin kendi oynatıcısı gibi): bölüm sayfasındaki geçici "bilet" ile POST /embed/play.
@@ -11,6 +11,9 @@
  * Dizi kimliği = site slug'ı (tek parça). Site adresi değişirse BASE değişir.
  */
 var BASE = 'https://netdramaizle.com';
+// Site oynatma biletini ve çerezini tarayıcı kimliğine (User-Agent) bağlıyor: sayfa, /embed/play ve oynatıcı aynı kimliği
+// kullanmalı (1.0.2; farklı kimlikle video 403).
+var UA = 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36';
 var origin = null;
 var last = { status: 0, size: 0, host: '' };
 
@@ -43,7 +46,7 @@ function plain(h) { return decode(String(h || '').replace(/<[^>]+>/g, ' ')).repl
 function niceName(slug) { return PLATFORM_NAMES[slug] || slug.charAt(0).toUpperCase() + slug.slice(1); }
 
 async function get(path) {
-  var res = await fetch(root() + path, { headers: { 'Accept': 'text/html,application/xhtml+xml', 'Accept-Language': 'tr-TR,tr;q=0.9' } });
+  var res = await fetch(root() + path, { headers: { 'User-Agent': UA, 'Accept': 'text/html,application/xhtml+xml', 'Accept-Language': 'tr-TR,tr;q=0.9' } });
   try { if (res.url) origin = new URL(res.url).origin; } catch (e) {}
   var text = await res.text();
   last.status = res.status; last.size = text.length;
@@ -162,7 +165,7 @@ async function getPlay(id, episode) {
   try {
     var res = await fetch(root() + '/embed/play', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-player': '1', 'Referer': pageUrl },
+      headers: { 'content-type': 'application/json', 'x-player': '1', 'Referer': pageUrl, 'User-Agent': UA },
       body: JSON.stringify({ t: ticket, k: key, n: 0, f: 0 })
     });
     // Site videoyu yalnızca bu adımda verdiği oturum çerezi (vk) ile açar; çerezi videonun isteğine ekleriz.
@@ -176,7 +179,7 @@ async function getPlay(id, episode) {
   }
   if (!data || !data.ok || data.kind === 'embed' || !data.url) return [];
   var url = /^https?:\/\//i.test(data.url) ? data.url : root() + (data.url.charAt(0) === '/' ? data.url : '/' + data.url);
-  var headers = { 'Referer': pageUrl };
+  var headers = { 'Referer': pageUrl, 'User-Agent': UA };
   if (cookie) headers['Cookie'] = cookie;
   return [{ name: 'Net Drama', title: 'Video', url: url, type: 'hls', headers: headers }];
 }

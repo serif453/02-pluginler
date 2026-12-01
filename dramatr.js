@@ -1,5 +1,5 @@
 /*
- * DramaTR Shorts plugini (02 IPTV, 2026-12-01, 1.0.0). Kısa dikey dizilerin (DramaBox, ReelShort, ShortMax... platformları)
+ * DramaTR Shorts plugini (02 IPTV, 2026-12-01, 1.1.0). Kısa dikey dizilerin (DramaBox, ReelShort, ShortMax... platformları)
  * Türkçe sitesi. Uygulamanın Shorts sekmesinde: liste ve filtreler, dizinin bölümleri ve bölümün videosu. Site ücretsiz ve
  * üyeliksiz izletiyor; giriş ya da ödeme isteyen bir şey aşılmaz.
  *
@@ -7,6 +7,9 @@
  *   /api/catalog?page=&per_page=&sort=views|recent&platform=&genre=&audio=dublaj|altyazi   → {ok, total, has_more, html}
  *   /dramaizle/<dizi>                                                                        → dizi sayfası (bölüm bağlantıları)
  *   /api/play?series=<dizi>&ep=<n>&subtitle_layout=2                                         → {sources:[{url,type}], subtitles}
+ *   /api/search?q=<yazı>&limit=36                                                            → {items:[{slug,title,platform,...}]}
+ * 1.1.0: platformların dizi sayıları (platform başına /api/catalog?per_page=1, toplam sayısı) ve sayıya göre sıra; kategori
+ * sayısı ayrı alanda (count); arama (getSearch).
  * Filtre seçenekleri: platformlar ana sayfanın platform çiplerinden, kategoriler /kategoriler sayfasından (dizi sayısıyla).
  * Türkçe dublajlı sürüm: site aynı diziyi ?version=tr ile ayırır (bölümler ve video ayrı). Uygulamaya giden dizi kimliği
  * bu durumda "<dizi>~tr" olur; bölüm sayfası ve /api/play buna göre istenir.
@@ -26,6 +29,14 @@ function root() { return origin || BASE; }
 function edition(id) {
   var parts = String(id || '').split('~');
   return { slug: parts[0], tr: parts[1] === 'tr' };
+}
+
+/** Aramada karşılaştırma için: küçük harf, Türkçe harfler sadeleşir ("Kurt Kralı" → "kurt krali"). */
+function fold(text) {
+  // Büyük İ ve I önce elle çevrilir: yalıtılmış işlemdeki JavaScript motoru Türkçe küçük harfi bilmeyebilir.
+  return String(text || '').replace(/İ/g, 'i').replace(/I/g, 'ı').toLowerCase()
+    .replace(/ı/g, 'i').replace(/ş/g, 's').replace(/ğ/g, 'g').replace(/ü/g, 'u').replace(/ö/g, 'o').replace(/ç/g, 'c')
+    .replace(/[âà]/g, 'a').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
 /** Küçük harfle gelen platform adının ilk harfi büyük ("pinedrama" → "Pinedrama"). */
@@ -102,13 +113,27 @@ function readGenres(html) {
     out.push({ value: value, label: text.replace(/\s*\d+\s*dizi\s*$/i, '').trim() || value, count: count });
   }
   out.sort(function (a, b) { return b.count - a.count; });
-  return out.slice(0, 400).map(function (g) { return { value: g.value, label: g.label + ' (' + g.count + ')' }; });
+  return out.slice(0, 400);
+}
+
+/** Platformun dizi sayısı: en küçük liste isteğinin toplam sayısı. Alınamazsa -1. */
+async function platformCount(value) {
+  try {
+    var data = await get('/api/catalog?page=1&per_page=1&sort=views&platform=' + encodeURIComponent(value), true);
+    return data && typeof data.total === 'number' ? data.total : -1;
+  } catch (e) {
+    return -1;
+  }
 }
 
 async function getFilters() {
   var platforms = [], genres = [];
   try { platforms = readPlatforms(await get('/')); } catch (e) {}
   try { genres = readGenres(await get('/kategoriler')); } catch (e) {}
+  // Sayılar sırayla istenir (uygulama süzgeçleri bir gün saklar); sayısı 0 olan platform atılır, çoktan aza sıralanır.
+  for (var i = 0; i < platforms.length; i++) platforms[i].count = await platformCount(platforms[i].value);
+  platforms = platforms.filter(function (p) { return p.count !== 0; });
+  platforms.sort(function (a, b) { return b.count - a.count; });
   var filters = [];
   if (platforms.length) filters.push({ id: 'platform', label: 'Platform', kind: 'single', options: platforms });
   if (genres.length) filters.push({ id: 'genre', label: 'Kategori', kind: 'single', options: genres });
@@ -172,6 +197,44 @@ function meta(html, name) {
   return m ? decode(m[1]).trim() : '';
 }
 
+/** Arama: sitenin canlı aramasının adresi. Kartlarla aynı biçimde döner. */
+async function getSearch(text) {
+  var q = String(text || '').trim().slice(0, 80);
+  if (!q) return { items: [], hasMore: false, total: 0 };
+  var data;
+  try {
+    data = await get('/api/search?q=' + encodeURIComponent(q) + '&limit=36', true);
+  } catch (e) {
+    return { items: [], hasMore: false, total: -1, debug: 'bağlantı: ' + String((e && e.message) || e).slice(0, 150) };
+  }
+  if (!data || !data.ok) return { items: [], hasMore: false, total: -1, debug: debugLine('cevap okunamadı') };
+  var items = (data.items || []).map(function (it) {
+    var slug = String(it.slug || '');
+    if (!/^[A-Za-z0-9._-]+$/.test(slug)) return null;
+    var tr = /[?&]version=tr\b/.test(String(it.url || ''));
+    return {
+      id: slug + (tr ? '~tr' : ''),
+      title: String(it.title || ''),
+      poster: absolute(it.poster),
+      episodes: Number(it.episode_count) || 0,
+      badge: String(it.audio_label || ''),
+      platform: nice(String(it.platform || ''))
+    };
+  }).filter(Boolean);
+  // Site, adında geçmeyen (konusunda ya da etiketinde geçen) popüler dizileri öne alıyor: adında bütün kelimeler geçenler
+  // önce, sonra adında bir kelimesi geçenler, sonra gerisi; her grup sitenin sırasında kalır.
+  var words = fold(q).split(' ').filter(function (w) { return w.length > 1; });
+  function score(it) {
+    var t = fold(it.title), n = 0;
+    words.forEach(function (w) { if (t.indexOf(w) >= 0) n++; });
+    return n === words.length && n > 0 ? 2 : n > 0 ? 1 : 0;
+  }
+  items = items.map(function (it, i) { return { it: it, s: score(it), i: i }; })
+    .sort(function (a, b) { return b.s - a.s || a.i - b.i; })
+    .map(function (x) { return x.it; });
+  return { items: items, hasMore: false, total: items.length, debug: debugLine('sonuç ' + items.length) };
+}
+
 /** Dizi sayfası: bölüm bağlantıları /dramaizle/<dizi>-bolum-<n>, platform sayfanın gezinti satırında. */
 async function getEpisodes(id) {
   var ed = edition(id), html;
@@ -231,4 +294,4 @@ async function getPlay(id, episode) {
   });
 }
 
-module.exports = { getFilters: getFilters, getCatalog: getCatalog, getEpisodes: getEpisodes, getPlay: getPlay };
+module.exports = { getFilters: getFilters, getCatalog: getCatalog, getEpisodes: getEpisodes, getPlay: getPlay, getSearch: getSearch };

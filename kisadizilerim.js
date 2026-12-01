@@ -1,5 +1,5 @@
 /*
- * Kısa Dizilerim Shorts plugini (02 IPTV, 2026-12-02, 1.0.0). Kısa dikey dizilerin (ReelShort, DramaBox, ShortMax...
+ * Kısa Dizilerim Shorts plugini (02 IPTV, 2026-12-02, 1.0.1). Kısa dikey dizilerin (ReelShort, DramaBox, ShortMax...
  * platformları) Türkçe sitesi. Ücretsiz ve üyeliksiz; bütün bölümler açık (site: "ilk bölümden finale kadar ücretsiz").
  * Her bölüm birden çok kalite verir (1080p / 720p / 480p), bu yüzden oynatıcıda gerçek kalite seçimi olur.
  *
@@ -78,7 +78,7 @@ async function getFilters() {
 
 /** Dizi kartları: her kart /dizi/<platform>/<slug>--<bookId>, başlık h3, platform ve ses rozeti span, "N Bölüm" metni. */
 function readCards(html) {
-  var out = [], seen = {}, m, re = /<a[^>]*href="\/dizi\/([a-z0-9-]+)\/([A-Za-z0-9-]+--[A-Za-z0-9]+)"[\s\S]*?<\/a>/g;
+  var out = [], seen = {}, m, re = /<a[^>]*href="\/dizi\/([a-z0-9-]+)\/([A-Za-z0-9-]+--[A-Za-z0-9-]+)"[\s\S]*?<\/a>/g;
   while ((m = re.exec(html))) {
     var platform = m[1], slug = m[2], id = platform + '~' + slug;
     if (seen[id]) continue;
@@ -195,7 +195,7 @@ async function getSearch(text) {
   var items = results.map(function (it) {
     var platform = String(it.platformSlug || ''), bookId = String(it.bookId || '');
     var slug = '';
-    var mm = /\/dizi\/[a-z0-9-]+\/([A-Za-z0-9-]+--[A-Za-z0-9]+)/.exec(String(it.url || ''));
+    var mm = /\/dizi\/[a-z0-9-]+\/([A-Za-z0-9-]+--[A-Za-z0-9-]+)/.exec(String(it.url || ''));
     if (mm) slug = mm[1]; else if (bookId) slug = bookId;
     if (!platform || !slug || !/^[a-z0-9-]+$/.test(platform) || !/^[A-Za-z0-9-]+$/.test(slug)) return null;
     return {

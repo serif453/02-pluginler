@@ -158,20 +158,27 @@ async function getPlay(id, episode) {
   var keys = sources.map(function (s) { return s && s.key; }).filter(Boolean);
   // Türkçe kaynak önce, sonra sitenin seçtiği, sonra ilki.
   var key = keys.filter(function (k) { return /^tr/i.test(k); })[0] || current || keys[0] || 'tr-sub';
-  var data;
+  var data, cookie = '';
   try {
     var res = await fetch(root() + '/embed/play', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-player': '1', 'Referer': pageUrl },
       body: JSON.stringify({ t: ticket, k: key, n: 0, f: 0 })
     });
+    // Site videoyu yalnızca bu adımda verdiği oturum çerezi (vk) ile açar; çerezi videonun isteğine ekleriz.
+    var sc = '';
+    try { if (res.headers && res.headers.getSetCookie) sc = res.headers.getSetCookie().join('\n'); } catch (e) {}
+    if (!sc) { try { sc = (res.headers && res.headers.get('set-cookie')) || ''; } catch (e) {} }
+    cookie = sc.split('\n').map(function (c) { return c.trim().split(';')[0]; }).filter(function (c) { return c.indexOf('=') > 0; }).join('; ');
     data = JSON.parse(await res.text());
   } catch (e) {
     return [];
   }
   if (!data || !data.ok || data.kind === 'embed' || !data.url) return [];
   var url = /^https?:\/\//i.test(data.url) ? data.url : root() + (data.url.charAt(0) === '/' ? data.url : '/' + data.url);
-  return [{ name: 'Net Drama', title: 'Video', url: url, type: 'hls', headers: { 'Referer': pageUrl } }];
+  var headers = { 'Referer': pageUrl };
+  if (cookie) headers['Cookie'] = cookie;
+  return [{ name: 'Net Drama', title: 'Video', url: url, type: 'hls', headers: headers }];
 }
 
 async function getSearch(text) {

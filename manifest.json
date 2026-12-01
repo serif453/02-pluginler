@@ -1,6 +1,6 @@
 {
   "name": "02 IPTV katalogları",
-  "version": "1.1.12",
+  "version": "1.2.0",
   "scrapers": [
     {
       "id": "sezonlukdizi",
@@ -22,6 +22,16 @@
         "catalog"
       ],
       "catalogType": "tv",
+      "enabled": true
+    },
+    {
+      "id": "dramatr",
+      "name": "DramaTR",
+      "version": "1.0.0",
+      "filename": "dramatr.js",
+      "supportedTypes": [
+        "shorts"
+      ],
       "enabled": true
     }
   ]

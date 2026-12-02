@@ -1,5 +1,5 @@
 /*
- * HDKore Shorts plugini (02 IPTV, 2026-12-02, 1.0.0). Türkçe altyazılı ve dublajlı kısa dikey diziler (NetShort,
+ * HDKore Shorts plugini (02 IPTV, 2026-12-02, 1.0.1). Türkçe altyazılı ve dublajlı kısa dikey diziler (NetShort,
  * DramaWave, MoboReels...). Üyeliksiz ve ücretsiz; site "ücretli" işaretli bir dizi verirse plugin onu göstermez.
  *
  * Kullanılan adresler (sitenin kendi sayfaları ve oynatıcısının adresleri):
@@ -165,14 +165,19 @@ async function getEpisodes(id) {
   var domMax = 0, dm, dre = /data-ep-number="(\d+)"/g, probes = 0;
   while ((dm = dre.exec(html))) domMax = Math.max(domMax, parseInt(dm[1], 10));
   var total = p ? Math.min(Math.max(p.total, domMax), 500) : 0;
+  // 1.0.1: dizinin asıl platformu (NetShort, DramaWave...) listede ve sayfada yok; yalnızca bölüm adresinin cevabında.
+  var platform = '';
+  var exists = async function (n) {
+    probes++;
+    try {
+      var d = await get('/api/api-player/episode-url/' + p.ent + '/' + n + '?pt=' + encodeURIComponent(p.pt), true);
+      var code = d && (d.platform || (d.diag && d.diag.platform));
+      if (code && !platform) platform = platformName(String(code));
+      return !!(d && d.video_url && !d.error);
+    } catch (e) { return false; }
+  };
+  if (p && p.total) await exists(1);
   if (p && !p.total) {
-    var exists = async function (n) {
-      probes++;
-      try {
-        var d = await get('/api/api-player/episode-url/' + p.ent + '/' + n + '?pt=' + encodeURIComponent(p.pt), true);
-        return !!(d && d.video_url && !d.error);
-      } catch (e) { return false; }
-    };
     var lo = Math.max(domMax, 1), hi = 0, guess = 80;
     while (!hi && probes < 10) {
       if (guess > 500) { hi = 501; break; }
@@ -189,10 +194,17 @@ async function getEpisodes(id) {
     title: title.title,
     poster: meta(html, 'og:image') || (p && p.poster) || null,
     description: meta(html, 'og:description') || meta(html, 'description'),
-    platform: 'HDKore',
+    platform: platform || 'HDKore',
     episodes: episodes,
     debug: debugLine(!p ? 'oynatıcı yok' : p.total ? 'bölüm ' + total : 'son bölüm denenerek bulundu: ' + total + ' (' + probes + ' deneme)')
   };
+}
+
+var PLATFORMS = { netshort: 'NetShort', dramawave: 'DramaWave', moboreels: 'MoboReels', goodshort: 'GoodShort', dramabox: 'DramaBox', reelshort: 'ReelShort', shortmax: 'ShortMax', flextv: 'FlexTV' };
+
+function platformName(code) {
+  var c = code.toLowerCase().replace(/[^a-z0-9]/g, '');
+  return PLATFORMS[c] || (c ? c.charAt(0).toUpperCase() + c.slice(1) : '');
 }
 
 /** Bölümün videosu: sitenin oynatıcısının bölüm adresi (bilet dizi sayfasından, her seferinde taze). */

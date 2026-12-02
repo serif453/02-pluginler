@@ -1,6 +1,6 @@
 {
   "name": "02 IPTV katalogları",
-  "version": "1.3.9",
+  "version": "1.3.10",
   "scrapers": [
     {
       "id": "sezonlukdizi",
@@ -75,6 +75,16 @@
       "authUrl": "https://dramaflix.net/login",
       "authDomains": [
         "dramaflix.net"
+      ],
+      "enabled": true
+    },
+    {
+      "id": "dramadizilerim",
+      "name": "Drama Dizilerim",
+      "version": "1.0.0",
+      "filename": "dramadizilerim.js",
+      "supportedTypes": [
+        "shorts"
       ],
       "enabled": true
     }

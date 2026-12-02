@@ -1,5 +1,5 @@
 /*
- * Drama Dizilerim Shorts plugini (02 IPTV, 2026-12-02, 1.1.0).
+ * Drama Dizilerim Shorts plugini (02 IPTV, 2026-12-02, 1.0.2).
  * 36 kısa dizi platformunu (FreeReels, NetShort, DramaWave, PineDrama, ReelShort, My Drama...) Türkçe altyazılı ve
  * Türkçe dublajlı olarak tek yerde sunar. Üyeliksiz ve kilitsizdir; bütün bölümler açıktır.
  *
@@ -18,12 +18,12 @@ const BASE = 'https://dramadizilerim.net';
 const ROOT_HOST = 'dramadizilerim.net';
 
 const LIMITS = {
-  MAX_REQUESTS_PER_CALL: 11, // 02 IPTV sınırı: 12 (1 güvenlik payı)
+  MAX_REQUESTS_PER_CALL: 11,
   MAX_POW_Z: 22,
   MAX_POW_ATTEMPTS: 250000,
   MAX_POW_MS: 8000,
   POW_YIELD_INTERVAL: 2048,
-  TICKET_DEFAULT_TTL_MS: 10 * 60 * 60 * 1000, // 12 saatlik çerez için 10 saat güvenli TTL
+  TICKET_DEFAULT_TTL_MS: 10 * 60 * 60 * 1000,
   FILTERS_TTL_MS: 30 * 60 * 1000,
   SERIES_ID_TTL_MS: 6 * 60 * 60 * 1000,
   EPISODES_TTL_MS: 5 * 60 * 1000,
@@ -56,7 +56,6 @@ function createCache(maxSize) {
         store.delete(key);
         return undefined;
       }
-      // LRU tazeleme
       store.delete(key);
       store.set(key, entry);
       return entry.val;
@@ -181,8 +180,6 @@ function formatDebug(meta, extra) {
 }
 
 function sleep(ms) {
-  // Not: 02 IPTV QuickJS ortamında setTimeout gerçekte beklemez; yine de standart JS uyumluluğu ve
-  // olay döngüsüne nefes aldırmak için Promise tabanlı yardımcıyı koruyoruz.
   return new Promise(function (resolve) {
     if (typeof setTimeout === 'function' && ms > 0) {
       setTimeout(resolve, ms);
@@ -213,7 +210,6 @@ function splitSetCookieHeader(raw) {
 
   const out = [];
   for (let i = 0; i < lines.length; i++) {
-    // Expires=Wed, 02 Dec 2026 ... içindeki virgülleri bozmadan yalnızca yeni "ad=değer" başlangıcından böl
     const parts = lines[i].split(/,\s*(?=[^;,\s=]+=)/);
     for (let j = 0; j < parts.length; j++) {
       const p = parts[j].trim();
@@ -273,7 +269,6 @@ function parseSetCookieList(res) {
       }
     }
 
-    // __Host-b çerezi "<unixSaniye>.<imza>" formatındaysa gerçek bitiş zamanını buradan da oku
     if (!expiresAt && !deleted && name === '__Host-b') {
       const tm = /^(\d{9,11})\./.exec(value);
       if (tm) {
@@ -326,7 +321,7 @@ function mergeCookieString(prev, entries) {
   return out.join('; ');
 }
 
-// ── HTTP İstemcisi (İstek Birleştirme, Bütçe ve Hata Ayrımı) ──
+// ── HTTP İstemcisi ──
 
 async function httpRequest(target, opts) {
   opts = opts || {};
@@ -468,7 +463,7 @@ async function httpRequest(target, opts) {
   return run;
 }
 
-// ── Doğrulanmış UTF-8, SHA-256 ve Midstate PoW ──
+// ── UTF-8, SHA-256 ve Midstate PoW ──
 
 function utf8Bytes(str) {
   const s = String(str || '');
@@ -576,12 +571,10 @@ async function solvePow(seed, rawZ) {
     compressBlock(midState, blockBuf, 0, m);
   }
 
-  // Kalan önek (0..63 bayt) + en fazla 10 ASCII rakam + 9 bayt dolgu <= 128 bayt (32 kelime)
   const tailWordsBuf = new Int32Array(32);
   const workState = new Int32Array(8);
   const digitBuf = new Int32Array(12);
 
-  // Z değerine orantılı güvenli deneme sınırı
   const expected = z < 20 ? (1 << z) : 1048576;
   const maxAttempts = Math.min(LIMITS.MAX_POW_ATTEMPTS, Math.max(16384, expected * 16));
   const startedAt = Date.now();
@@ -592,7 +585,6 @@ async function solvePow(seed, rawZ) {
       await yieldMicrotask();
     }
 
-    // n sayısını string tahsisi olmadan ASCII baytlarına çevir
     let dLen = 0;
     if (n === 0) {
       digitBuf[0] = 48;
@@ -637,7 +629,7 @@ async function solvePow(seed, rawZ) {
   return -1;
 }
 
-// ── Bilet / Oturum Yöneticisi (Single-Flight & Nesil Korumalı) ──
+// ── Bilet / Oturum Yöneticisi ──
 
 function hasFreshTicket() {
   return Boolean(state.ticket.cookie && Date.now() < state.ticket.expiresAt);
@@ -648,7 +640,6 @@ async function ensureTicket(opts) {
   const force = Boolean(opts.force);
   const failedGen = typeof opts.failedGeneration === 'number' ? opts.failedGeneration : -1;
 
-  // Başka bir eşzamanlı çağrı bileti zaten yenilediyse yeni bileti kullan
   if (force && failedGen >= 0 && state.ticket.generation > failedGen && hasFreshTicket()) {
     return { cookie: state.ticket.cookie, generation: state.ticket.generation, ok: true };
   }
@@ -727,7 +718,7 @@ async function ensureTicket(opts) {
   }
 }
 
-// ── Hafif HTML Ayrıştırıcı (Bağımlılıksız, QuickJS Uyumlu) ──
+// ── Hafif HTML Ayrıştırıcı ──
 
 function parseAttrs(attrText) {
   const attrs = {};
@@ -843,7 +834,7 @@ function extractFirstImgAlt(fragment) {
   return String(a.alt || '').trim();
 }
 
-// ── Veri Çıkarıcılar (Platformlar, Türler, Kartlar, Sayfalama) ──
+// ── Veri Çıkarıcılar ──
 
 function readPlatforms(html) {
   const map = {};
@@ -905,19 +896,20 @@ function slugToTitle(slug) {
   return String(slug || '').replace(/[-_]+/g, ' ').trim();
 }
 
-function readCards(html) {
+function readCards(html, opts) {
   const region = extractMainRegion(html);
-  let items = parseCardsFromRegion(region);
+  let items = parseCardsFromRegion(region, opts);
   if (!items.length && region !== html) {
-    items = parseCardsFromRegion(html);
+    items = parseCardsFromRegion(html, opts);
   }
   return items;
 }
 
-function parseCardsFromRegion(html) {
+function parseCardsFromRegion(html, opts) {
   const out = [];
   const seen = {};
   const anchors = findAnchorElements(html);
+  const forceDubbed = Boolean(opts && opts.forceDubbed);
 
   for (let i = 0; i < anchors.length; i++) {
     const a = anchors[i];
@@ -950,7 +942,10 @@ function parseCardsFromRegion(html) {
     if (!epsM) epsM = /(\d+)\s*b[öo]l[üu]m/i.exec(plain(inner));
 
     const rozetTxt = plain(extractInnerByClass(inner, 'rozet') || extractInnerByClass(inner, 'badge'));
-    const isDubbed = /dublaj/i.test(rozetTxt) || /dublaj/i.test(title);
+    const isDubbed = forceDubbed ||
+      /dublaj|dubbing|\btr\s*dub/i.test(rozetTxt) ||
+      /dublaj|dubbing|\btr\s*dub/i.test(title) ||
+      /(?:^|-)dublaj(?:li)?(?:$|-)/i.test(slug);
 
     const alt2Html = extractInnerByClass(inner, 'z-alt2');
     let platform = '';
@@ -960,7 +955,6 @@ function parseCardsFromRegion(html) {
       if (!platform) platform = plain(alt2Html).split('·')[0].trim();
     }
 
-    // Kart kapağındaki sayısal ID varsa idCache'i önceden ısıt
     if (poster) {
       const km = /\/k\/(\d+)-\d+\.webp/i.exec(poster);
       if (km) state.caches.seriesId.set(slug, km[1], LIMITS.SERIES_ID_TTL_MS);
@@ -983,10 +977,8 @@ function detectHasMore(html, currentPage, rawItemCount) {
   if (!rawItemCount) return false;
   const s = String(html || '');
 
-  // 1. <link rel="next"> kontrolü
   if (/<link\b[^>]*\brel\s*=\s*["']?next["']?[^>]*>/i.test(s)) return true;
 
-  // 2. Sayfalama bağlantılarındaki rel="next" veya page=N değerleri
   const anchors = findAnchorElements(s);
   const nextPage = currentPage + 1;
   let maxPageFound = 0;
@@ -1014,7 +1006,7 @@ function one(values, key) {
   return v ? String(v).trim() : '';
 }
 
-// ── Dizi Detay ve Gerçek Bölüm Çıkarma ──
+// ── Dizi Detay ve Bölüm Çıkarma ──
 
 function parseTvJsonLd(html) {
   const re = /<script\b[^>]*type\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
@@ -1048,7 +1040,6 @@ function parseWatchMetadata(html) {
 function cleanEpisodeTitle(rawText, epNum) {
   const txt = plain(rawText);
   if (!txt) return 'Bölüm ' + epNum;
-  // Sadece sayı veya standart "1. Bölüm" / "Bölüm 1" ise tek tip başlık ver
   if (/^\d+$/.test(txt)) return 'Bölüm ' + epNum;
   if (/^(?:b[öo]l[üu]m\s*\d+|\d+\s*\.?\s*b[öo]l[üu]m)$/i.test(txt)) return 'Bölüm ' + epNum;
   return txt;
@@ -1069,7 +1060,6 @@ function extractRealEpisodesFromWatch(html, slug) {
     episodes.push(item);
   }
 
-  // 1. Öncelik: <a> veya <button> öğelerindeki data-n veya bölüm URL'leri (?e=N / episode-N)
   const elemRe = /<(a|button)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
   let m;
   const escapedSlug = slug.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -1107,7 +1097,6 @@ function extractRealEpisodesFromWatch(html, slug) {
 function isUnsupportedOrDrmStream(playData, streamUrl) {
   if (!playData || typeof playData !== 'object') return 'invalid_payload';
 
-  // ShortMax ailesi başlık-şifreli HLS (DDSegmentCipher / WebCrypto gerektirir)
   if (playData.coz && playData.coz !== 0 && playData.coz !== '0' && playData.coz !== false) {
     return 'encrypted_coz';
   }
@@ -1168,13 +1157,11 @@ function pickSubtitles(list, baseUrl) {
     normalized.push({ url: u, lang: lang });
   }
 
-  // Türkçe her zaman ilk sırada, ardından İngilizce, ardından diğerleri
   normalized.sort(function (a, b) {
     const score = function (l) { return l === 'tur' ? 0 : (l === 'eng' ? 1 : 2); };
     return score(a.lang) - score(b.lang);
   });
 
-  // Aynı dilde yinelenen altyazıları temizle (ilk geçerli URL korunur)
   const seenLang = {};
   const out = [];
   for (let i = 0; i < normalized.length; i++) {
@@ -1198,7 +1185,6 @@ function parseHlsMasterPlaylist(playlistText, masterUrl) {
   const text = String(playlistText || '');
   if (text.indexOf('#EXTM3U') < 0) return { drm: false, variants: [] };
 
-  // Desteklenmeyen DRM anahtar yöntemlerini tespit et
   if (/#EXT-X-KEY:[^\n]*(?:METHOD=SAMPLE-AES|urn:uuid:|com\.widevine|com\.apple\.streamingkeydelivery|com\.microsoft\.playready)/i.test(text)) {
     return { drm: true, variants: [] };
   }
@@ -1250,7 +1236,6 @@ function parseHlsMasterPlaylist(playlistText, masterUrl) {
     return b.bandwidth - a.bandwidth;
   });
 
-  // Aynı çözünürlük etiketli varyantlardan en yüksek bit hızını tut
   const dedup = [];
   const seenQ = {};
   for (let i = 0; i < variants.length; i++) {
@@ -1292,7 +1277,7 @@ async function resolveSeriesId(slug, budget) {
   }
 }
 
-// ── Dışa Aktarılan Eklenti Fonksiyonları (İmzalar Sabit) ──
+// ── Dışa Aktarılan Eklenti Fonksiyonları ──
 
 async function getFilters() {
   const cached = state.caches.filters.get('tr');
@@ -1317,7 +1302,15 @@ async function getFilters() {
   const filters = [];
   if (platforms.length) filters.push({ id: 'platform', label: 'Platform', kind: 'single', options: platforms });
   if (genres.length) filters.push({ id: 'genre', label: 'Tür', kind: 'single', options: genres });
-  filters.push({ id: 'audio', label: 'Ses', kind: 'single', options: [{ value: 'dublaj', label: 'Dublajlı' }] });
+  filters.push({
+    id: 'audio',
+    label: 'Ses',
+    kind: 'single',
+    options: [
+      { value: 'dublaj', label: 'Dublajlı' },
+      { value: 'orijinal', label: 'Orijinal Ses (Altyazılı)' }
+    ]
+  });
 
   const result = {
     filters: filters,
@@ -1378,11 +1371,16 @@ async function getCatalog(query, page) {
     };
   }
 
-  const rawItems = readCards(res.text);
+  const isDubPage = path === '/turkce-dublaj-drama';
+  const rawItems = readCards(res.text, { forceDubbed: isDubPage });
   const hasMore = detectHasMore(res.text, page, rawItems.length);
-  const items = (audio === 'dublaj' && (platform || genre))
-    ? rawItems.filter(function (x) { return x.badge === 'Dublajlı'; })
-    : rawItems;
+
+  let items = rawItems;
+  if (audio === 'dublaj' && !isDubPage) {
+    items = rawItems.filter(function (x) { return x.badge === 'Dublajlı'; });
+  } else if (audio === 'orijinal') {
+    items = rawItems.filter(function (x) { return x.badge !== 'Dublajlı'; });
+  }
 
   notes.push('dizi ' + items.length + (items.length !== rawItems.length ? '/' + rawItems.length : ''));
   const output = {
@@ -1448,7 +1446,6 @@ async function getEpisodes(id) {
     poster = extractPosterFromHtml(detailRes.text);
   }
 
-  // Önce /izle/<slug> sayfasından gerçek bölüm düğmelerini çıkar; alınamazsa 1..N fallback'ini kullan
   let episodes = (watchRes.ok && watchRes.text) ? extractRealEpisodesFromWatch(watchRes.text, slug) : [];
   let sourceTag = 'gercek';
 
@@ -1506,7 +1503,6 @@ async function getPlay(id, episode) {
   let definiteErrors = 0;
   let lastReason = 'unknown';
 
-  // Kontrollü retry + exponential backoff (istek bütçesi korumalı)
   for (let attempt = 0; attempt < 4 && budget.canSpend(1); attempt++) {
     const usedGen = ticket.generation;
     const res = await httpRequest('/api/play/' + encodeURIComponent(numId) + '/' + encodeURIComponent(epNum), {
@@ -1603,7 +1599,6 @@ async function getPlay(id, episode) {
   const mainHeaders = buildPlayHeaders(streamUrl, ticket.cookie);
   const mainQuality = extractQualityFromUrl(streamUrl);
 
-  // HLS master playlist ise çözünürlük seçeneklerini çıkar ve DRM belirteçlerini denetle
   if (streamType === 'hls' && budget.canSpend(1)) {
     try {
       const m3u = await httpRequest(streamUrl, {

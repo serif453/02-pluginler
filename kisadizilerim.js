@@ -1,5 +1,5 @@
 /*
- * Kısa Dizilerim Shorts plugini (02 IPTV, 2026-12-02, 1.0.1). Kısa dikey dizilerin (ReelShort, DramaBox, ShortMax...
+ * Kısa Dizilerim Shorts plugini (02 IPTV, 2026-12-02, 1.0.2). Kısa dikey dizilerin (ReelShort, DramaBox, ShortMax...
  * platformları) Türkçe sitesi. Ücretsiz ve üyeliksiz; bütün bölümler açık (site: "ilk bölümden finale kadar ücretsiz").
  * Her bölüm birden çok kalite verir (1080p / 720p / 480p), bu yüzden oynatıcıda gerçek kalite seçimi olur.
  *
@@ -67,13 +67,17 @@ function readPlatforms(html) {
 }
 
 async function getFilters() {
+  // 1.0.2: platform sayfası bir kez gelmezse bir daha denenir; yine gelmezse cevap "eksik" (partial) işaretlenir, uygulama
+  // bu süzgeçleri hafızaya almaz (önce bir gün boyunca platformsuz kalıyordu).
   var platforms = [];
-  try { platforms = readPlatforms(await get('/platformlar')); } catch (e) {}
+  for (var tryNo = 0; tryNo < 2 && !platforms.length; tryNo++) {
+    try { platforms = readPlatforms(await get('/platformlar')); } catch (e) {}
+  }
   var filters = [];
   if (platforms.length) filters.push({ id: 'platform', label: 'Platform', kind: 'single', options: platforms });
   filters.push({ id: 'genre', label: 'Kategori', kind: 'single', options: CATEGORIES.map(function (c) { return { value: c[0], label: c[1] }; }) });
   filters.push({ id: 'audio', label: 'Ses', kind: 'single', options: [{ value: 'dublaj', label: 'Dublajlı' }] });
-  return { filters: filters, sorts: [{ value: 'popular', label: 'Popüler' }, { value: 'new', label: 'Yeni eklenen' }], orders: [] };
+  return { filters: filters, sorts: [{ value: 'popular', label: 'Popüler' }, { value: 'new', label: 'Yeni eklenen' }], orders: [], partial: !platforms.length };
 }
 
 /** Dizi kartları: her kart /dizi/<platform>/<slug>--<bookId>, başlık h3, platform ve ses rozeti span, "N Bölüm" metni. */

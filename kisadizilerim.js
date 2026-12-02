@@ -1,5 +1,5 @@
 /*
- * Kısa Dizilerim Shorts plugini (02 IPTV, 2026-12-02, 1.0.3). Kısa dikey dizilerin (ReelShort, DramaBox, ShortMax...
+ * Kısa Dizilerim Shorts plugini (02 IPTV, 2026-12-02, 1.0.4). Kısa dikey dizilerin (ReelShort, DramaBox, ShortMax...
  * platformları) Türkçe sitesi. Ücretsiz ve üyeliksiz; bütün bölümler açık (site: "ilk bölümden finale kadar ücretsiz").
  * Her bölüm birden çok kalite verir (1080p / 720p / 480p), bu yüzden oynatıcıda gerçek kalite seçimi olur.
  *
@@ -187,8 +187,13 @@ async function getPlay(id, episode) {
   var s = data.stream;
   var qualities = Array.isArray(s.qualities) && s.qualities.length ? s.qualities : (s.url ? [{ label: '', url: s.url }] : []);
   function abs(u) { u = String(u || ''); return /^https?:\/\//i.test(u) ? u : root() + (u.charAt(0) === '/' ? u : '/' + u); }
+  // 1.0.4: bazı platformlarda (MyDrama) altyazı ayrı dosya (WebVTT): Türkçe varsa o, yoksa İngilizce. Uygulama Türkçeyi "tur"la tanır.
+  var subs = (Array.isArray(s.subtitles) ? s.subtitles : []).filter(function (x) { return x && x.url; });
+  var tr = subs.filter(function (x) { return /^(tr|tur|turkish)$/i.test(String(x.lang || '')); })[0];
+  var en = subs.filter(function (x) { return /^(en|eng|english)$/i.test(String(x.lang || '')); })[0];
+  var subtitles = tr ? [{ url: abs(tr.url), lang: 'tur' }] : en ? [{ url: abs(en.url), lang: 'eng' }] : [];
   return qualities.map(function (q) {
-    return { name: 'Kısa Dizilerim', title: q.label || 'Video', quality: q.label || '', url: abs(q.url), type: 'hls', headers: { 'Referer': root() + '/' } };
+    return { name: 'Kısa Dizilerim', title: q.label || 'Video', quality: q.label || '', url: abs(q.url), type: 'hls', headers: { 'Referer': root() + '/' }, subtitles: subtitles };
   }).filter(function (x) { return /^https?:\/\//i.test(x.url); });
 }
 

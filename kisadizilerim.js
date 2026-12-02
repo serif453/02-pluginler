@@ -1,5 +1,5 @@
 /*
- * Kısa Dizilerim Shorts plugini (02 IPTV, 2026-12-02, 1.0.2). Kısa dikey dizilerin (ReelShort, DramaBox, ShortMax...
+ * Kısa Dizilerim Shorts plugini (02 IPTV, 2026-12-02, 1.0.3). Kısa dikey dizilerin (ReelShort, DramaBox, ShortMax...
  * platformları) Türkçe sitesi. Ücretsiz ve üyeliksiz; bütün bölümler açık (site: "ilk bölümden finale kadar ücretsiz").
  * Her bölüm birden çok kalite verir (1080p / 720p / 480p), bu yüzden oynatıcıda gerçek kalite seçimi olur.
  *
@@ -51,14 +51,21 @@ function debugLine(extra) {
   return 'kod ' + last.status + ' · ' + Math.round(last.size / 1024) + ' KB · ' + (last.host || '?') + (extra ? ' · ' + extra : '');
 }
 
-/** Ana sayfadaki / platformlar sayfasındaki platform listesi: slug + ad (dizi sayıları sitede şişirilmiş, alınmaz). */
+/**
+ * Platformlar sayfasındaki liste: slug, ad ve sitenin verdiği dizi sayısı (dramaCount). 1.0.3: sayı gerçeğe yakın çıktı
+ * (ReelShort sayfa sayfa sayıldı: ~13.600, site 13.390 diyor), artık alınıyor; önceden "şişirilmiş" sanılıp alınmıyordu.
+ */
 function readPlatforms(html) {
   var out = [], seen = {}, m, re = /"slug":"([a-z0-9-]+)","name":"([^"]{1,40})"/g;
   var data = html.replace(/\\"/g, '"');
   while ((m = re.exec(data))) {
     if (seen[m[1]]) continue;
     seen[m[1]] = true;
-    out.push({ value: m[1], label: decode(m[2]).replace(/\s*\(.*\)\s*$/, '').trim() });
+    var rest = data.slice(re.lastIndex, re.lastIndex + 600);
+    var cm = /"dramaCount":(\d+)/.exec(rest.split('"slug":')[0]);
+    var item = { value: m[1], label: decode(m[2]).replace(/\s*\(.*\)\s*$/, '').trim() };
+    if (cm) item.count = parseInt(cm[1], 10);
+    out.push(item);
   }
   if (out.length) return out;
   re = /href="\/p\/([a-z0-9-]+)"/g;

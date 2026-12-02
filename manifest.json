@@ -63,10 +63,8 @@
         "shorts"
       ],
       "enabled": true
-    }
-  ]
-}
-{
+    },
+    {
       "id": "dramaflix",
       "name": "DramaFlix",
       "version": "1.0.0",
@@ -80,3 +78,5 @@
       ],
       "enabled": true
     }
+  ]
+}

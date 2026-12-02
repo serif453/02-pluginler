@@ -1,6 +1,6 @@
 {
   "name": "02 IPTV katalogları",
-  "version": "1.3.3",
+  "version": "1.3.4",
   "scrapers": [
     {
       "id": "sezonlukdizi",
@@ -49,6 +49,16 @@
       "name": "Net Drama",
       "version": "1.0.2",
       "filename": "netdrama.js",
+      "supportedTypes": [
+        "shorts"
+      ],
+      "enabled": true
+    },
+    {
+      "id": "hdkore",
+      "name": "HDKore",
+      "version": "1.0.0",
+      "filename": "hdkore.js",
       "supportedTypes": [
         "shorts"
       ],

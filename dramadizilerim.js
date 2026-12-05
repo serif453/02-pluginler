@@ -1,7 +1,13 @@
+
+
+
+JS simgesi
+dramadizilerim
 /*
- * Drama Dizilerim Shorts plugini (02 IPTV, 2026-12-05, 1.0.8).
- * Kısa dizi platformlarını sunar; platform adlarındaki sayısal sayaçları temizler ve
- * İngilizce/Türkçe sayfa yanıtlarında katalog, bölüm ve oynatmayı kesintisiz sürdürür.
+ * Drama Dizilerim Shorts plugini (02 IPTV, 2026-12-05, 1.0.10).
+ * 36 kısa dizi platformunu (NetShort, FreeReels, DramaWave, PineDrama, ReelShort, My Drama...) sunar.
+ * Platform listesinde 36 stüdyonun tamamını garantiler, İngilizce/Türkçe sayfa yanıtlarında
+ * katalog, bölüm ve oynatmayı kesintisiz çalıştırır.
  */
 
 const BASE = 'https://dramadizilerim.net';
@@ -36,11 +42,28 @@ const FALLBACK_PLATFORMS = [
   { value: 'sarostv', label: 'SarosTV' },
   { value: 'storyreel', label: 'Storyreel' },
   { value: 'flickreels', label: 'FlickReels' },
+  { value: 'bilitv', label: 'BiliTV' },
   { value: 'goodshort', label: 'GoodShort' },
-  { value: 'mydrama', label: 'My Drama' },
+  { value: 'mymuse', label: 'My Muse' },
+  { value: 'reelpine', label: 'ReelPine' },
+  { value: 'cubetv', label: 'CubeTV' },
   { value: 'vibeshort', label: 'VibeShort' },
   { value: 'kalostv', label: 'KalosTV' },
-  { value: 'meloshort', label: 'MeloShort' }
+  { value: 'mydrama', label: 'My Drama' },
+  { value: 'meloshort', label: 'MeloShort' },
+  { value: 'dramabite', label: 'DramaBite' },
+  { value: 'playlet', label: 'Playlet' },
+  { value: 'starshort', label: 'StarShort' },
+  { value: 'shortbox', label: 'ShortBox' },
+  { value: 'shorten', label: 'Shorten' },
+  { value: 'shortwave', label: 'ShortWave' },
+  { value: 'dramarush', label: 'DramaRush' },
+  { value: 'rapidtv', label: 'RapidTV' },
+  { value: 'bonustv', label: 'BonusTV' },
+  { value: 'sodareels', label: 'SodaReels' },
+  { value: 'blinkdrama', label: 'BlinkDrama' },
+  { value: 'fundrama', label: 'FunDrama' },
+  { value: 'minishort', label: 'MiniShort' }
 ];
 
 const FALLBACK_GENRES = [
@@ -183,6 +206,24 @@ function cleanPlatformLabel(rawText, slug) {
     return String(slug || '').replace(/[-_]+/g, ' ').trim();
   }
   return s;
+}
+
+function mergePlatformsWithFallback(liveList) {
+  const out = [];
+  const seen = {};
+  for (let i = 0; i < (liveList || []).length; i++) {
+    const item = liveList[i];
+    if (!item || !item.value || hasOwn.call(seen, item.value)) continue;
+    seen[item.value] = true;
+    out.push(item);
+  }
+  for (let i = 0; i < FALLBACK_PLATFORMS.length; i++) {
+    const fb = FALLBACK_PLATFORMS[i];
+    if (hasOwn.call(seen, fb.value)) continue;
+    seen[fb.value] = true;
+    out.push({ value: fb.value, label: fb.label });
+  }
+  return out;
 }
 
 function formatDebug(meta, extra) {
@@ -566,7 +607,7 @@ function extractInnerByClass(html, className) {
     if (!hasClass(attrs['class'], className)) continue;
     if (/\/\s*$/.test(m[2])) return '';
     const start = openRe.lastIndex;
-    const depthRe = new RegExp('<(\\/?)' + tag + '\\b[^>]*>', 'gi');
+    const depthRe = new RegExp('<(\/?)' + tag + '\\b[^>]*>', 'gi');
     depthRe.lastIndex = start;
     let depth = 1, dm;
     while ((dm = depthRe.exec(s))) {
@@ -619,7 +660,7 @@ function extractFirstImgAlt(fragment) {
 function readSelectOptions(html, selectName, excludeMap) {
   const out = [], seen = {};
   const escaped = String(selectName || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const selRe = new RegExp('<select\\b[^>]*\\bname\\s*=\\s*["\']' + escaped + '["\'][^>]*>([\\s\\S]*?)<\\/select>', 'i');
+  const selRe = new RegExp('<select\\b[^>]*\\bname\\s*=\\s*["\']' + escaped + '["\'][^>]*>([\s\S]*?)<\/select>', 'i');
   const m = selRe.exec(String(html || ''));
   if (!m) return out;
   const optRe = /<option\b([^>]*)>([\s\S]*?)<\/option>/gi;
@@ -707,6 +748,7 @@ function parseCardsFromRegion(html, opts) {
       const epsHtml = extractInnerByClass(inner, 'eps');
       let epsM = /(\d+)/.exec(plain(epsHtml));
       if (!epsM) epsM = /(\d+)\s*(?:b[öo]l[üu]m|ep\b|episodes?)/i.exec(plain(inner));
+      const epCount = epsM ? Math.max(1, parseInt(epsM[1], 10) || 1) : 1;
 
       const rozetTxt = plain(extractInnerByClass(inner, 'rozet') || extractInnerByClass(inner, 'badge'));
       const isDubbed = forceDubbed || /dublaj|dubbing|\btr\s*dub/i.test(rozetTxt) || /dublaj|dubbing|\btr\s*dub/i.test(title) || /(?:^|-)dublaj(?:li)?(?:$|-)/i.test(slug);
@@ -728,8 +770,8 @@ function parseCardsFromRegion(html, opts) {
         id: isEnPath ? ('en:' + slug) : slug,
         title: title,
         poster: poster,
-        episodes: epsM ? parseInt(epsM[1], 10) : 0,
-        badge: isDubbed ? 'Dublajlı' : (isEnPath ? 'EN' : 'Altyazılı'),
+        episodes: epCount,
+        badge: isDubbed ? 'Dublajlı' : 'Altyazılı',
         platform: platform
       });
     }
@@ -813,7 +855,7 @@ function extractRealEpisodesFromWatch(html, slug) {
   const elemRe = /<(a|button)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
   let m;
   const escapedSlug = slug.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const slugLinkRe = new RegExp('/(?:izle|en/series)/' + escapedSlug + '(?:\\?[^"\']*\\be=(\\d+))?$', 'i');
+  const slugLinkRe = new RegExp('/(?:izle|en/series)/' + escapedSlug + '(?:\\?[^"']*\\be=(\\d+))?$', 'i');
   while ((m = elemRe.exec(listScope))) {
     const attrs = parseAttrs(m[2]);
     let num = 0;
@@ -977,27 +1019,25 @@ async function getFilters() {
       genres = readSelectOptions(dRes.text, 'genre', { dublajli: true });
       if (!platforms.length) platforms = readPlatforms(dRes.text);
       if (!genres.length) genres = readGenres(dRes.text);
-      if (platforms.length && genres.length) liveLoaded = true;
+      if (platforms.length >= 25 && genres.length) liveLoaded = true;
     }
-    if (!platforms.length || !genres.length) {
+    if (platforms.length < 25 || !genres.length) {
       const pRes = await httpRequest('/platformlar');
       if (pRes && pRes.ok && pRes.text) {
         if (!platforms.length) platforms = readPlatforms(pRes.text);
         if (!genres.length) genres = readGenres(pRes.text);
-        if (platforms.length) liveLoaded = true;
       }
     }
-    if (!platforms.length || !genres.length) {
+    if (platforms.length < 25 || !genres.length) {
       const sRes = await httpRequest('/en/studios');
       if (sRes && sRes.ok && sRes.text) {
         if (!platforms.length) platforms = readPlatforms(sRes.text);
         if (!genres.length) genres = readGenres(sRes.text);
-        if (platforms.length) liveLoaded = true;
       }
     }
   } catch (e) {}
 
-  if (!platforms.length) platforms = FALLBACK_PLATFORMS;
+  platforms = mergePlatformsWithFallback(platforms);
   if (!genres.length) genres = FALLBACK_GENRES;
 
   const result = {

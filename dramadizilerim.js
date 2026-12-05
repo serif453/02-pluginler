@@ -1,8 +1,7 @@
 /*
- * Drama Dizilerim Shorts plugini (02 IPTV, 2026-12-05, 1.0.7).
- * 36 kısa dizi platformunu (NetShort, FreeReels, DramaWave, PineDrama, ReelShort, My Drama...) sunar.
- * Sunucu Türkçe sayfa döndürürse /dizi/ kartlarını, ağ/IP sebebiyle İngilizce sayfa döndürürse
- * /en/series/ kartlarını da okuyarak boş kalmayı engeller.
+ * Drama Dizilerim Shorts plugini (02 IPTV, 2026-12-05, 1.0.8).
+ * Kısa dizi platformlarını sunar; platform adlarındaki sayısal sayaçları temizler ve
+ * İngilizce/Türkçe sayfa yanıtlarında katalog, bölüm ve oynatmayı kesintisiz sürdürür.
  */
 
 const BASE = 'https://dramadizilerim.net';
@@ -137,13 +136,6 @@ function getHostname(urlStr) {
   try { return new URL(String(urlStr || '')).hostname.toLowerCase(); } catch (e) { return ''; }
 }
 
-function getPathname(urlStr) {
-  try {
-    const u = new URL(String(urlStr || ''));
-    return u.pathname + (u.search || '');
-  } catch (e) { return ''; }
-}
-
 function isTrustedDomain(hostname) {
   const h = String(hostname || '').toLowerCase();
   return h === ROOT_HOST || h.endsWith('.' + ROOT_HOST);
@@ -182,6 +174,16 @@ function decode(text) {
 }
 
 function plain(h) { return decode(String(h || '').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim(); }
+
+function cleanPlatformLabel(rawText, slug) {
+  let s = String(rawText || '').trim();
+  s = s.replace(/(?:\s+|·|\|)?\s*[\d.,]+\s*(?:dizi|diziler|series|titles?|shows?|bölüm|ep)?\s*$/i, '').trim();
+  s = s.replace(/\s+[\d.,]+$/g, '').trim();
+  if (!s || /^[\d.,]+$/.test(s)) {
+    return String(slug || '').replace(/[-_]+/g, ' ').trim();
+  }
+  return s;
+}
 
 function formatDebug(meta, extra) {
   const m = meta || { status: 0, size: 0, host: '' };
@@ -643,9 +645,10 @@ function readPlatforms(html) {
     const slug = m[1].toLowerCase();
     const txt = plain(m[2]);
     if (!txt) continue;
-    let label = txt, count = 0;
-    const cm = /^(.*?)\s+([\d.,]+)$/.exec(txt);
-    if (cm) { label = cm[1].trim(); count = parseInt(cm[2].replace(/[.,]/g, ''), 10) || 0; }
+    let count = 0;
+    const cm = /([\d.,]+)\s*(?:dizi|diziler|series|titles?|shows?)?$/i.exec(txt);
+    if (cm) count = parseInt(cm[1].replace(/[.,]/g, ''), 10) || 0;
+    const label = cleanPlatformLabel(txt, slug);
     if (!label) continue;
     if (!hasOwn.call(map, slug)) {
       const item = { value: slug, label: label };
@@ -684,7 +687,6 @@ function readCards(html, opts) {
 function parseCardsFromRegion(html, opts) {
   const out = [], seen = {};
   const forceDubbed = Boolean(opts && opts.forceDubbed);
-  const re = /<a\b([^>]*\bhref\s*=\s*["'](?:https?:\/\/[^"'\/]+)?(?:\/tr|\/en\/series)?\/(?:dizi|series)?\/?([^"'\/?#]+)\/?(?:\?[^"']*)?["'][^>]*)>([\s\S]*?)<\/a>/gi;
   const cardRe = /<a\b([^>]*\bhref\s*=\s*["'](?:https?:\/\/[^"'\/]+)?(?:\/tr)?\/dizi\/([^"'\/?#]+)\/?(?:\?[^"']*)?["'][^>]*)>([\s\S]*?)<\/a>/gi;
   const enCardRe = /<a\b([^>]*\bhref\s*=\s*["'](?:https?:\/\/[^"'\/]+)?\/en\/series\/([^"'\/?#]+)\/?(?:\?[^"']*)?["'][^>]*)>([\s\S]*?)<\/a>/gi;
 
@@ -713,8 +715,8 @@ function parseCardsFromRegion(html, opts) {
       let platform = '';
       if (alt2Html) {
         const beforeTag = alt2Html.split('<')[0];
-        platform = plain(beforeTag).split('·')[0].trim();
-        if (!platform) platform = plain(alt2Html).split('·')[0].trim();
+        platform = cleanPlatformLabel(beforeTag.split('·')[0], '');
+        if (!platform) platform = cleanPlatformLabel(alt2Html.split('·')[0], '');
       }
 
       if (poster) {
@@ -1151,7 +1153,7 @@ async function getEpisodes(id) {
   let platform = (ld.productionCompany && ld.productionCompany.name) ? decode(String(ld.productionCompany.name)) : '';
   if (!platform && detailRes.text) {
     const sm = /<a[^>]*href="\/(?:p|en\/studio)\/[a-z0-9-]+"[^>]*>([\s\S]*?)<\/a>/i.exec(extractMainRegion(detailRes.text));
-    if (sm) platform = plain(sm[1]);
+    if (sm) platform = cleanPlatformLabel(plain(sm[1]), '');
   }
 
   let poster = null;

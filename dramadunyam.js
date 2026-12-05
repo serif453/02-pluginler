@@ -1,7 +1,7 @@
 /*
- * DramaDünyam Shorts plugini (02 IPTV, 2026-12-06, 1.0.0 — Türkçe).
- * 42 kısa dizi platformunu (ShortMax, NetShort, DramaBox, DramaWave, ReelShort, PineDrama, FreeReels...)
- * doğrudan DramaDünyam JSON API uçlarıyla Türkçe dublajlı ve Türkçe altyazılı olarak sunar.
+ * DramaDünyam Shorts plugini (02 IPTV, 2026-12-06, 1.0.1 — Türkçe).
+ * 42 kısa dizi platformunu doğrudan DramaDünyam JSON API uçlarıyla sunar.
+ * v1.0.1: İstek başına zaman aşımı, sıkışan inflight koruması, 412 IPv4/IPv6 bilet kurtarma ve hızlı hata raporu.
  */
 
 const LANG = 'tr';
@@ -80,12 +80,16 @@ const ROOT_HOST = 'dramadunyam.com';
 
 const LIMITS = {
   MAX_REQUESTS_PER_CALL: 6,
+  REQUEST_TIMEOUT_MS: 12000,
+  TICKET_TIMEOUT_MS: 9000,
+  INFLIGHT_STALE_MS: 13000,
+  CALL_DEADLINE_MS: 24000,
   TICKET_DEFAULT_TTL_MS: 11 * 60 * 60 * 1000,
   FILTERS_TTL_MS: 30 * 60 * 1000,
   SERIES_TTL_MS: 5 * 60 * 1000,
   CATALOG_TTL_MS: 60 * 1000,
   SEARCH_TTL_MS: 60 * 1000,
-  PAGE_LIMIT: 48
+  PAGE_LIMIT: 36
 };
 
 const hasOwn = Object.prototype.hasOwnProperty;
@@ -118,7 +122,7 @@ function createCache(maxSize) {
 
 const state = {
   origin: BASE,
-  ticket: { cookie: '', expiresAt: 0, generation: 0, inflight: null },
+  ticket: { cookie: '', expiresAt: 0, generation: 0, inflight: null, inflightAt: 0 },
   inflightGets: new Map(),
   caches: {
     filters: createCache(2),
@@ -192,6 +196,32 @@ function sleep(ms) {
   return new Promise(function (resolve) {
     if (typeof setTimeout === 'function' && ms > 0) setTimeout(resolve, ms);
     else Promise.resolve().then(resolve);
+  });
+}
+
+function withTimeout(promise, ms) {
+  if (typeof setTimeout !== 'function' || !(ms > 0)) return promise;
+  return new Promise(function (resolve, reject) {
+    let settled = false;
+    const timer = setTimeout(function () {
+      if (settled) return;
+      settled = true;
+      reject(new Error('zaman_asimi_' + Math.round(ms / 1000) + 'sn'));
+    }, ms);
+    Promise.resolve(promise).then(
+      function (val) {
+        if (settled) return;
+        settled = true;
+        try { if (typeof clearTimeout === 'function') clearTimeout(timer); } catch (e) {}
+        resolve(val);
+      },
+      function (err) {
+        if (settled) return;
+        settled = true;
+        try { if (typeof clearTimeout === 'function') clearTimeout(timer); } catch (e) {}
+        reject(err);
+      }
+    );
   });
 }
 
@@ -306,10 +336,18 @@ async function rawFetch(target, opts) {
   const url = isAbsolute ? target : (root() + target);
   const method = String(opts.method || 'GET').toUpperCase();
   const cookie = opts.cookie !== undefined ? opts.cookie : state.ticket.cookie;
+  const timeoutMs = opts.timeoutMs > 0 ? opts.timeoutMs : LIMITS.REQUEST_TIMEOUT_MS;
   const canCoalesce = method === 'GET' && !opts.noCoalesce;
   const coalesceKey = canCoalesce ? (url + '|' + (opts.json ? '1' : '0') + '|' + cookie) : '';
 
-  if (canCoalesce && state.inflightGets.has(coalesceKey)) return state.inflightGets.get(coalesceKey);
+  if (canCoalesce && state.inflightGets.has(coalesceKey)) {
+    const existing = state.inflightGets.get(coalesceKey);
+    if (existing && (Date.now() - existing.at) < LIMITS.INFLIGHT_STALE_MS) {
+      return existing.promise;
+    }
+    state.inflightGets.delete(coalesceKey);
+  }
+
   if (opts.budget && !opts.budget.spend()) {
     return { status: 0, ok: false, text: '', json: null, cookieEntries: [], errorType: 'budget_exhausted', meta: { status: 0, size: 0, host: getHostname(url), error: 'istek_siniri', cf: '' } };
   }
@@ -327,8 +365,21 @@ async function rawFetch(target, opts) {
     }
 
     let res;
-    try { res = await fetch(url, { method: method, headers: headers }); } catch (e) {
-      return { status: 0, ok: false, text: '', json: null, cookieEntries: [], errorType: 'network_error', errorMessage: String((e && e.message) || e).slice(0, 140), meta: { status: 0, size: 0, host: getHostname(url), error: 'ag_hatasi', cf: '' } };
+    try {
+      res = await withTimeout(fetch(url, { method: method, headers: headers }), timeoutMs);
+    } catch (e) {
+      const msg = String((e && e.message) || e).slice(0, 140);
+      const isTimeout = msg.indexOf('zaman_asimi_') === 0;
+      return {
+        status: 0,
+        ok: false,
+        text: '',
+        json: null,
+        cookieEntries: [],
+        errorType: isTimeout ? 'timeout' : 'network_error',
+        errorMessage: msg,
+        meta: { status: 0, size: 0, host: getHostname(url), error: isTimeout ? msg : 'ag_hatasi', cf: '' }
+      };
     }
 
     const finalUrl = (res && res.url) ? String(res.url) : url;
@@ -338,8 +389,11 @@ async function rawFetch(target, opts) {
     }
 
     let text = '';
-    try { text = await res.text(); } catch (e) {
-      return { status: res.status || 0, ok: false, text: '', json: null, cookieEntries: [], errorType: 'read_error', errorMessage: String((e && e.message) || e).slice(0, 140), meta: { status: res.status || 0, size: 0, host: finalHost, error: 'okuma_hatasi', cf: '' } };
+    try {
+      text = await withTimeout(res.text(), Math.min(timeoutMs, 8000));
+    } catch (e) {
+      const msg = String((e && e.message) || e).slice(0, 140);
+      return { status: res.status || 0, ok: false, text: '', json: null, cookieEntries: [], errorType: 'read_error', errorMessage: msg, meta: { status: res.status || 0, size: 0, host: finalHost, error: 'okuma_hatasi', cf: '' } };
     }
 
     let cfNote = '';
@@ -367,8 +421,12 @@ async function rawFetch(target, opts) {
   })();
 
   if (canCoalesce) {
-    state.inflightGets.set(coalesceKey, run);
-    run.finally(function () { state.inflightGets.delete(coalesceKey); });
+    const entry = { promise: run, at: Date.now() };
+    state.inflightGets.set(coalesceKey, entry);
+    run.then(
+      function () { if (state.inflightGets.get(coalesceKey) === entry) state.inflightGets.delete(coalesceKey); },
+      function () { if (state.inflightGets.get(coalesceKey) === entry) state.inflightGets.delete(coalesceKey); }
+    );
   }
   return run;
 }
@@ -377,38 +435,112 @@ function hasFreshTicket() {
   return Boolean(state.ticket.cookie && state.ticket.cookie.indexOf('dd_bilet=') >= 0 && Date.now() < state.ticket.expiresAt);
 }
 
-async function ensureTicket(force, failedGen, budget) {
+async function ensureTicket(force, failedGen, opts) {
+  opts = opts || {};
   if (force && typeof failedGen === 'number' && failedGen >= 0 && state.ticket.generation > failedGen && hasFreshTicket()) {
-    return true;
+    return { ok: true, meta: null, error: '' };
   }
-  if (!force && hasFreshTicket()) return true;
-  if (state.ticket.inflight) return state.ticket.inflight;
+  if (!force && hasFreshTicket()) return { ok: true, meta: null, error: '' };
+
+  if (state.ticket.inflight && (Date.now() - state.ticket.inflightAt) < LIMITS.INFLIGHT_STALE_MS) {
+    return state.ticket.inflight;
+  }
+  state.ticket.inflight = null;
+
   if (force) {
     state.ticket.cookie = '';
     state.ticket.expiresAt = 0;
   }
 
   const job = (async function () {
-    const r = await rawFetch('/api/config', { json: true, noCoalesce: true, cookie: '', budget: budget });
-    if (r.ok && hasFreshTicket()) return true;
-    const h = await rawFetch('/', { json: false, noCoalesce: true, cookie: '', budget: budget });
-    return Boolean(h.ok && hasFreshTicket());
+    const tMs = opts.timeoutMs > 0 ? Math.min(opts.timeoutMs, LIMITS.TICKET_TIMEOUT_MS) : LIMITS.TICKET_TIMEOUT_MS;
+    const r = await rawFetch('/api/config', {
+      json: true,
+      noCoalesce: true,
+      cookie: '',
+      timeoutMs: tMs,
+      budget: opts.budget
+    });
+    if (r.ok && hasFreshTicket()) return { ok: true, meta: r.meta, error: '' };
+    if (!r.ok) {
+      return { ok: false, meta: r.meta, error: r.errorMessage || r.errorType || 'bilet_alinamadi' };
+    }
+    const h = await rawFetch('/', {
+      json: false,
+      noCoalesce: true,
+      cookie: '',
+      timeoutMs: Math.min(tMs, 7000),
+      budget: opts.budget
+    });
+    if (h.ok && hasFreshTicket()) return { ok: true, meta: h.meta, error: '' };
+    return { ok: Boolean(r.ok || h.ok), meta: h.meta || r.meta, error: hasFreshTicket() ? '' : 'bilet_cerez_yok' };
   })();
 
   state.ticket.inflight = job;
-  try { return await job; } finally { if (state.ticket.inflight === job) state.ticket.inflight = null; }
+  state.ticket.inflightAt = Date.now();
+  try {
+    return await job;
+  } finally {
+    if (state.ticket.inflight === job) {
+      state.ticket.inflight = null;
+      state.ticket.inflightAt = 0;
+    }
+  }
 }
 
 async function apiGet(path, opts) {
   opts = opts || {};
-  await ensureTicket(false, -1, opts.budget);
-  const genBefore = state.ticket.generation;
-  let res = await rawFetch(path, opts);
-  if (res.status === 412 || (res.json && res.json.error === 'bilet')) {
-    const ok = await ensureTicket(true, genBefore, opts.budget);
-    if (ok) {
-      res = await rawFetch(path, Object.assign({}, opts, { noCoalesce: true }));
+  const deadline = Date.now() + (opts.deadlineMs > 0 ? opts.deadlineMs : LIMITS.CALL_DEADLINE_MS);
+  const rem0 = deadline - Date.now();
+  const tk = await ensureTicket(false, -1, { budget: opts.budget, timeoutMs: Math.min(LIMITS.TICKET_TIMEOUT_MS, Math.max(3000, rem0)) });
+  if (!tk.ok) {
+    return {
+      status: (tk.meta && tk.meta.status) || 0,
+      ok: false,
+      text: '',
+      json: null,
+      cookieEntries: [],
+      errorType: 'ticket_failed',
+      errorMessage: 'bilet:' + (tk.error || 'hata'),
+      meta: tk.meta || { status: 0, size: 0, host: ROOT_HOST, error: 'bilet_hatasi', cf: '' }
+    };
+  }
+
+  let res = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const rem = deadline - Date.now();
+    if (rem < 2000) {
+      return res || {
+        status: 0,
+        ok: false,
+        text: '',
+        json: null,
+        cookieEntries: [],
+        errorType: 'deadline_exceeded',
+        errorMessage: 'sure_doldu',
+        meta: { status: 0, size: 0, host: ROOT_HOST, error: 'sure_doldu', cf: '' }
+      };
     }
+
+    const genBefore = state.ticket.generation;
+    const reqOpts = {
+      json: opts.json,
+      noCoalesce: attempt > 0 ? true : Boolean(opts.noCoalesce),
+      referer: opts.referer,
+      extraHeaders: opts.extraHeaders,
+      budget: opts.budget,
+      timeoutMs: Math.min(opts.timeoutMs > 0 ? opts.timeoutMs : LIMITS.REQUEST_TIMEOUT_MS, rem)
+    };
+    res = await rawFetch(path, reqOpts);
+
+    const isTicketError = res.status === 412 || (res.json && res.json.error === 'bilet');
+    if (!isTicketError || attempt >= 2) break;
+
+    const remAfter = deadline - Date.now();
+    if (remAfter < 4500) break;
+    const tkRetry = await ensureTicket(true, genBefore, { budget: opts.budget, timeoutMs: Math.min(LIMITS.TICKET_TIMEOUT_MS, remAfter - 2000) });
+    if (!tkRetry.ok) break;
+    await sleep(200);
   }
   return res;
 }
@@ -449,11 +581,17 @@ async function getFilters() {
   const cached = state.caches.filters.get(LANG);
   if (cached) return cached;
 
-  const results = await Promise.all([
-    apiGet(withLang('/api/platforms')),
-    apiGet(withLang('/api/tags'))
-  ]);
-  const pRes = results[0], tRes = results[1];
+  const deadline = Date.now() + 20000;
+  const tk = await ensureTicket(false, -1, { timeoutMs: LIMITS.TICKET_TIMEOUT_MS });
+  let pRes = { ok: false, json: null };
+  let tRes = { ok: false, json: null };
+
+  if (tk.ok && (deadline - Date.now()) > 3000) {
+    pRes = await apiGet(withLang('/api/platforms'), { deadlineMs: Math.min(12000, deadline - Date.now()), timeoutMs: 8000 });
+    if (pRes.ok && (deadline - Date.now()) > 3500) {
+      tRes = await apiGet(withLang('/api/tags'), { deadlineMs: Math.min(8000, deadline - Date.now()), timeoutMs: 7000 });
+    }
+  }
 
   const platforms = [], seenP = {};
   if (pRes.ok && Array.isArray(pRes.json)) {
@@ -560,7 +698,7 @@ async function getCatalog(query, page) {
   const cached = state.caches.catalog.get(cacheKey);
   if (cached) return cached;
 
-  const res = await apiGet(path);
+  const res = await apiGet(path, { deadlineMs: 22000, timeoutMs: 10000 });
   if (!res.ok || !res.json || typeof res.json !== 'object') {
     return { items: [], hasMore: false, total: -1, debug: formatDebug(res.meta, res.errorMessage || res.errorType || 'hata') };
   }
@@ -609,7 +747,7 @@ async function getEpisodes(id) {
   const cached = state.caches.series.get(cacheKey);
   if (cached) return cached;
 
-  const res = await apiGet(withLang('/api/series/' + encodeURIComponent(safeId) + '?core=1'));
+  const res = await apiGet(withLang('/api/series/' + encodeURIComponent(safeId) + '?core=1'), { deadlineMs: 20000, timeoutMs: 10000 });
   if (!res.ok || !res.json || typeof res.json !== 'object') {
     return { episodes: [], debug: formatDebug(res.meta, res.errorMessage || res.errorType || 'dizi_alinamadi') };
   }
@@ -701,6 +839,8 @@ async function getPlay(id, episode) {
     const res = await apiGet(playPath, {
       noCoalesce: true,
       budget: budget,
+      deadlineMs: 18000,
+      timeoutMs: 10000,
       extraHeaders: { 'X-DD-Native-MP4': '1' }
     });
     if (!res.ok || !res.json || typeof res.json !== 'object') break;
@@ -711,7 +851,7 @@ async function getPlay(id, episode) {
       break;
     }
     if (j.hazirlaniyor || j.mesgul) {
-      await sleep(1200);
+      await sleep(1000);
       continue;
     }
     break;
@@ -724,7 +864,7 @@ async function getPlay(id, episode) {
 
   let rawSubs = Array.isArray(data.altyazilar) ? data.altyazilar : [];
   if (!rawSubs.length && budget.canSpend(1)) {
-    const subRes = await apiGet(withLang('/api/subtitles/' + encodeURIComponent(safeId) + '/' + encodeURIComponent(epNum)), { budget: budget });
+    const subRes = await apiGet(withLang('/api/subtitles/' + encodeURIComponent(safeId) + '/' + encodeURIComponent(epNum)), { budget: budget, deadlineMs: 6000, timeoutMs: 5000 });
     if (subRes.ok && Array.isArray(subRes.json)) rawSubs = subRes.json;
   }
 
@@ -750,7 +890,7 @@ async function getSearch(text) {
   const cached = state.caches.search.get(cacheKey);
   if (cached) return cached;
 
-  const res = await apiGet(withLang('/api/search?q=' + encodeURIComponent(q) + '&page=1&limit=40'));
+  const res = await apiGet(withLang('/api/search?q=' + encodeURIComponent(q) + '&page=1&limit=36'), { deadlineMs: 18000, timeoutMs: 10000 });
   if (!res.ok || !res.json || typeof res.json !== 'object') {
     return { items: [], hasMore: false, total: -1, debug: formatDebug(res.meta, res.errorMessage || res.errorType || 'arama_hatasi') };
   }

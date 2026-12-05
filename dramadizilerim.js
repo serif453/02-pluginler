@@ -1,13 +1,8 @@
-
-
-
-JS simgesi
-dramadizilerim
 /*
- * Drama Dizilerim Shorts plugini (02 IPTV, 2026-12-05, 1.0.10).
+ * Drama Dizilerim Shorts plugini (02 IPTV, 2026-12-05, 1.0.11).
  * 36 kısa dizi platformunu (NetShort, FreeReels, DramaWave, PineDrama, ReelShort, My Drama...) sunar.
- * Platform listesinde 36 stüdyonun tamamını garantiler, İngilizce/Türkçe sayfa yanıtlarında
- * katalog, bölüm ve oynatmayı kesintisiz çalıştırır.
+ * Kart bölüm sayısını en az 1 olarak korur, eksik/İngilizce sayfa yanıtlarında 36 platformu tamamlar
+ * ve katalog/bölüm/oynatma akışını kesintisiz çalıştırır.
  */
 
 const BASE = 'https://dramadizilerim.net';
@@ -607,7 +602,7 @@ function extractInnerByClass(html, className) {
     if (!hasClass(attrs['class'], className)) continue;
     if (/\/\s*$/.test(m[2])) return '';
     const start = openRe.lastIndex;
-    const depthRe = new RegExp('<(\/?)' + tag + '\\b[^>]*>', 'gi');
+    const depthRe = new RegExp('<(\\/?)' + tag + '\\b[^>]*>', 'gi');
     depthRe.lastIndex = start;
     let depth = 1, dm;
     while ((dm = depthRe.exec(s))) {
@@ -660,7 +655,7 @@ function extractFirstImgAlt(fragment) {
 function readSelectOptions(html, selectName, excludeMap) {
   const out = [], seen = {};
   const escaped = String(selectName || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const selRe = new RegExp('<select\\b[^>]*\\bname\\s*=\\s*["\']' + escaped + '["\'][^>]*>([\s\S]*?)<\/select>', 'i');
+  const selRe = new RegExp('<select\\b[^>]*\\bname\\s*=\\s*["\']' + escaped + '["\'][^>]*>([\\s\\S]*?)<\\/select>', 'i');
   const m = selRe.exec(String(html || ''));
   if (!m) return out;
   const optRe = /<option\b([^>]*)>([\s\S]*?)<\/option>/gi;
@@ -855,7 +850,7 @@ function extractRealEpisodesFromWatch(html, slug) {
   const elemRe = /<(a|button)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
   let m;
   const escapedSlug = slug.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const slugLinkRe = new RegExp('/(?:izle|en/series)/' + escapedSlug + '(?:\\?[^"']*\\be=(\\d+))?$', 'i');
+  const slugLinkRe = new RegExp('/(?:izle|en/series)/' + escapedSlug + '(?:\\?[^"\']*\\be=(\\d+))?$', 'i');
   while ((m = elemRe.exec(listScope))) {
     const attrs = parseAttrs(m[2]);
     let num = 0;

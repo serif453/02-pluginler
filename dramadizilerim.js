@@ -1,5 +1,5 @@
 /*
- * Drama Dizilerim Shorts plugini (02 IPTV, 2026-12-05, 1.0.13).
+ * Drama Dizilerim Shorts plugini (02 IPTV, 2026-12-05, 1.0.14).
  * Kısa dizi platformlarını sunar; tüm platformları /diziler?provider=<slug> kataloğuna bağlar,
  * sayfa dışı menü/altbilgi linklerini ayıklar ve katalog/bölüm/oynatma akışını kesintisiz çalıştırır.
  */
@@ -204,7 +204,7 @@ function cleanPlatformLabel(rawText, slug) {
 
 function stripChromeRegions(html) {
   let s = String(html || '');
-  s = s.replace(/<(?:header|nav|footer|aside)[^>]*>[\s\S]*?<\/(?:header|nav|footer|aside)>/gi, ' ');
+  s = s.replace(/<(?:header|nav|footer|aside)\b[^>]*>[\s\S]*?<\/(?:header|nav|footer|aside)>/gi, ' ');
   return s;
 }
 
@@ -248,9 +248,7 @@ function splitSetCookieHeader(raw) {
   if (Array.isArray(raw)) {
     for (let i = 0; i < raw.length; i++) if (raw[i]) lines.push(String(raw[i]));
   } else if (raw) {
-    const byLine = String(raw).split(/
-?
-/);
+    const byLine = String(raw).split(/\r?\n/);
     for (let i = 0; i < byLine.length; i++) if (byLine[i].trim()) lines.push(byLine[i].trim());
   }
   const out = [];
@@ -595,13 +593,13 @@ function hasClass(classAttr, token) {
 
 function extractMainRegion(html) {
   const s = stripChromeRegions(html);
-  const m = /<main[^>]*>([\s\S]*?)<\/main>/i.exec(s);
+  const m = /<main\b[^>]*>([\s\S]*?)<\/main>/i.exec(s);
   return m ? m[1] : s;
 }
 
 function extractInnerByClass(html, className) {
   const s = String(html || '');
-  const openRe = /<([a-z][a-z0-9]*)([^>]*)>/gi;
+  const openRe = /<([a-z][a-z0-9]*)\b([^>]*)>/gi;
   let m;
   while ((m = openRe.exec(s))) {
     const tag = m[1].toLowerCase();
@@ -609,7 +607,7 @@ function extractInnerByClass(html, className) {
     if (!hasClass(attrs['class'], className)) continue;
     if (/\/\s*$/.test(m[2])) return '';
     const start = openRe.lastIndex;
-    const depthRe = new RegExp('<(\/?)' + tag + '\b[^>]*>', 'gi');
+    const depthRe = new RegExp('<(\\/?)' + tag + '\\b[^>]*>', 'gi');
     depthRe.lastIndex = start;
     let depth = 1, dm;
     while ((dm = depthRe.exec(s))) {
@@ -639,7 +637,7 @@ function pickBestSrcset(srcset) {
 }
 
 function extractPosterFromHtml(fragment) {
-  const imgRe = /<img([^>]*)>/gi;
+  const imgRe = /<img\b([^>]*)>/gi;
   let m;
   while ((m = imgRe.exec(String(fragment || '')))) {
     const a = parseAttrs(m[1]);
@@ -654,18 +652,18 @@ function extractPosterFromHtml(fragment) {
 }
 
 function extractFirstImgAlt(fragment) {
-  const m = /<img([^>]*)>/i.exec(String(fragment || ''));
+  const m = /<img\b([^>]*)>/i.exec(String(fragment || ''));
   if (!m) return '';
   return String(parseAttrs(m[1]).alt || '').trim();
 }
 
 function readSelectOptions(html, selectName, excludeMap) {
   const out = [], seen = {};
-  const escaped = String(selectName || '').replace(/[.*+?^${}()|[\]\]/g, '\$&');
-  const selRe = new RegExp('<select\b[^>]*\bname\s*=\s*["']' + escaped + '["'][^>]*>([\s\S]*?)<\/select>', 'i');
+  const escaped = String(selectName || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const selRe = new RegExp('<select\\b[^>]*\\bname\\s*=\\s*["\']' + escaped + '["\'][^>]*>([\\s\\S]*?)<\\/select>', 'i');
   const m = selRe.exec(String(html || ''));
   if (!m) return out;
-  const optRe = /<option([^>]*)>([\s\S]*?)<\/option>/gi;
+  const optRe = /<option\b([^>]*)>([\s\S]*?)<\/option>/gi;
   let om;
   while ((om = optRe.exec(m[1]))) {
     const attrs = parseAttrs(om[1]);
@@ -683,7 +681,7 @@ function readSelectOptions(html, selectName, excludeMap) {
 function readPlatforms(html) {
   const map = {}, out = [];
   const cleaned = stripChromeRegions(html);
-  const re = /<a[^>]*href\s*=\s*["'](?:https?:\/\/[^"'\/]+)?(?:\/(?:tr|en))?\/(?:p|studio)\/([a-z0-9-]+)\/?(?:\?[^"']*)?["'][^>]*>([\s\S]*?)<\/a>/gi;
+  const re = /<a\b[^>]*\bhref\s*=\s*["'](?:https?:\/\/[^"'\/]+)?(?:\/(?:tr|en))?\/(?:p|studio)\/([a-z0-9-]+)\/?(?:\?[^"']*)?["'][^>]*>([\s\S]*?)<\/a>/gi;
   let m;
   while ((m = re.exec(cleaned))) {
     const slug = m[1].toLowerCase();
@@ -707,7 +705,7 @@ function readPlatforms(html) {
 function readGenres(html) {
   const seen = {}, out = [];
   const cleaned = stripChromeRegions(html);
-  const re = /<a[^>]*href\s*=\s*["'](?:https?:\/\/[^"'\/]+)?(?:\/(?:tr|en))?\/(?:kategori|genre)\/([a-z0-9-]+)\/?(?:\?[^"']*)?["'][^>]*>([\s\S]*?)<\/a>/gi;
+  const re = /<a\b[^>]*\bhref\s*=\s*["'](?:https?:\/\/[^"'\/]+)?(?:\/(?:tr|en))?\/(?:kategori|genre)\/([a-z0-9-]+)\/?(?:\?[^"']*)?["'][^>]*>([\s\S]*?)<\/a>/gi;
   let m;
   while ((m = re.exec(cleaned))) {
     const slug = m[1].toLowerCase();
@@ -732,8 +730,8 @@ function readCards(html, opts) {
 function parseCardsFromRegion(html, opts) {
   const out = [], seen = {};
   const forceDubbed = Boolean(opts && opts.forceDubbed);
-  const cardRe = /<a([^>]*href\s*=\s*["'](?:https?:\/\/[^"'\/]+)?(?:\/tr)?\/dizi\/([^"'\/?#]+)\/?(?:\?[^"']*)?["'][^>]*)>([\s\S]*?)<\/a>/gi;
-  const enCardRe = /<a([^>]*href\s*=\s*["'](?:https?:\/\/[^"'\/]+)?\/en\/series\/([^"'\/?#]+)\/?(?:\?[^"']*)?["'][^>]*)>([\s\S]*?)<\/a>/gi;
+  const cardRe = /<a\b([^>]*\bhref\s*=\s*["'](?:https?:\/\/[^"'\/]+)?(?:\/tr)?\/dizi\/([^"'\/?#]+)\/?(?:\?[^"']*)?["'][^>]*)>([\s\S]*?)<\/a>/gi;
+  const enCardRe = /<a\b([^>]*\bhref\s*=\s*["'](?:https?:\/\/[^"'\/]+)?\/en\/series\/([^"'\/?#]+)\/?(?:\?[^"']*)?["'][^>]*)>([\s\S]*?)<\/a>/gi;
 
   function scanWith(pattern, isEnPath) {
     let m;
@@ -751,11 +749,11 @@ function parseCardsFromRegion(html, opts) {
       const poster = extractPosterFromHtml(inner);
       const epsHtml = extractInnerByClass(inner, 'eps');
       let epsM = /(\d+)/.exec(plain(epsHtml));
-      if (!epsM) epsM = /(\d+)\s*(?:b[öo]l[üu]m|ep|episodes?)/i.exec(plain(inner));
+      if (!epsM) epsM = /(\d+)\s*(?:b[öo]l[üu]m|ep\b|episodes?)/i.exec(plain(inner));
       const epCount = epsM ? Math.max(1, parseInt(epsM[1], 10) || 1) : 1;
 
       const rozetTxt = plain(extractInnerByClass(inner, 'rozet') || extractInnerByClass(inner, 'badge'));
-      const isDubbed = forceDubbed || /dublaj|dubbing|tr\s*dub/i.test(rozetTxt) || /dublaj|dubbing|tr\s*dub/i.test(title) || /(?:^|-)dublaj(?:li)?(?:$|-)/i.test(slug);
+      const isDubbed = forceDubbed || /dublaj|dubbing|\btr\s*dub/i.test(rozetTxt) || /dublaj|dubbing|\btr\s*dub/i.test(title) || /(?:^|-)dublaj(?:li)?(?:$|-)/i.test(slug);
 
       const alt2Html = extractInnerByClass(inner, 'z-alt2');
       let platform = '';
@@ -789,11 +787,11 @@ function parseCardsFromRegion(html, opts) {
 function detectHasMore(html, currentPage, rawItemCount) {
   if (!rawItemCount) return false;
   const s = String(html || '');
-  if (/<link[^>]*rel\s*=\s*["']?next["']?[^>]*>/i.test(s)) return true;
-  if (/<a[^>]*rel\s*=\s*["']?next["']?[^>]*>/i.test(s)) return true;
+  if (/<link\b[^>]*\brel\s*=\s*["']?next["']?[^>]*>/i.test(s)) return true;
+  if (/<a\b[^>]*\brel\s*=\s*["']?next["']?[^>]*>/i.test(s)) return true;
   const nextPage = currentPage + 1;
   let maxPageFound = 0;
-  const re = /[?&]page=(\d+)/gi;
+  const re = /[?&]page=(\d+)\b/gi;
   let m;
   while ((m = re.exec(s))) {
     const pNum = parseInt(m[1], 10);
@@ -810,7 +808,7 @@ function one(values, key) {
 }
 
 function parseTvJsonLd(html) {
-  const re = /<script[^>]*type\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
+  const re = /<script\b[^>]*type\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
   let m;
   while ((m = re.exec(String(html || '')))) {
     try {
@@ -827,9 +825,9 @@ function parseTvJsonLd(html) {
 
 function parseWatchMetadata(html) {
   const s = String(html || '');
-  const idM = /data-id\s*=\s*["'](\d+)["']/i.exec(s);
-  const sonM = /data-son\s*=\s*["'](\d+)["']/i.exec(s) || /data-bn\s*=\s*["'][^"']*\/\s*(\d+)\s*b[öo]l[üu]m["']/i.exec(s);
-  const baslikM = /data-baslik\s*=\s*["']([^"']+)["']/i.exec(s);
+  const idM = /\bdata-id\s*=\s*["'](\d+)["']/i.exec(s);
+  const sonM = /\bdata-son\s*=\s*["'](\d+)["']/i.exec(s) || /\bdata-bn\s*=\s*["'][^"']*\/\s*(\d+)\s*b[öo]l[üu]m["']/i.exec(s);
+  const baslikM = /\bdata-baslik\s*=\s*["']([^"']+)["']/i.exec(s);
   const km = /\/k\/(\d+)-\d+\.webp/i.exec(s);
   return {
     numId: idM ? idM[1] : (km ? km[1] : ''),
@@ -856,16 +854,16 @@ function extractRealEpisodesFromWatch(html, slug) {
     byNum[num] = item;
     episodes.push(item);
   }
-  const elemRe = /<(a|button)([^>]*)>([\s\S]*?)<\/>/gi;
+  const elemRe = /<(a|button)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
   let m;
-  const escapedSlug = slug.replace(/[.*+?^${}()|[\]\]/g, '\$&');
-  const slugLinkRe = new RegExp('/(?:izle|en/series)/' + escapedSlug + '(?:\?[^"']*\be=(\d+))?$', 'i');
+  const escapedSlug = slug.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const slugLinkRe = new RegExp('/(?:izle|en/series)/' + escapedSlug + '(?:\\?[^"\']*\\be=(\\d+))?$', 'i');
   while ((m = elemRe.exec(listScope))) {
     const attrs = parseAttrs(m[2]);
     let num = 0;
     if (attrs['data-n'] && /^\d+$/.test(attrs['data-n'])) num = parseInt(attrs['data-n'], 10);
     else if (attrs.href) {
-      const em = /[?&]e=(\d+)/i.exec(attrs.href) || /\/episode-(\d+)(?:\?|$)/i.exec(attrs.href);
+      const em = /[?&]e=(\d+)\b/i.exec(attrs.href) || /\/episode-(\d+)(?:\?|$)/i.exec(attrs.href);
       if (em) num = parseInt(em[1], 10);
       else if (slugLinkRe.test(attrs.href) && attrs.href.indexOf('e=') < 0 && hasClass(attrs['class'], 'aktif')) num = 1;
     }
@@ -890,8 +888,8 @@ function detectStreamType(tur, streamUrl) {
   if (t === 'mp4' || t === 'video/mp4') return 'mp4';
   if (t === 'hls' || t === 'm3u8' || t === 'application/vnd.apple.mpegurl') return 'hls';
   const u = String(streamUrl || '');
-  if (/\.m3u8(\?|$)/i.test(u) || /[?&](?:format|type)=m3u8/i.test(u) || /\/hls\//i.test(u)) return 'hls';
-  if (/\.mp4(\?|$)/i.test(u) || /[?&]mime_type=video[_/]mp4/i.test(u) || /[?&](?:format|type)=mp4/i.test(u)) return 'mp4';
+  if (/\.m3u8(\?|$)/i.test(u) || /[?&](?:format|type)=m3u8\b/i.test(u) || /\/hls\//i.test(u)) return 'hls';
+  if (/\.mp4(\?|$)/i.test(u) || /[?&]mime_type=video[_/]mp4\b/i.test(u) || /[?&](?:format|type)=mp4\b/i.test(u)) return 'mp4';
   return 'hls';
 }
 
@@ -940,14 +938,11 @@ function buildPlayHeaders(streamUrl, cookie) {
 function parseHlsMasterPlaylist(playlistText, masterUrl) {
   const text = String(playlistText || '');
   if (text.indexOf('#EXTM3U') < 0) return { drm: false, variants: [] };
-  if (/#EXT-X-KEY:[^
-]*(?:METHOD=SAMPLE-AES|urn:uuid:|com\.widevine|com\.apple\.streamingkeydelivery|com\.microsoft\.playready)/i.test(text)) {
+  if (/#EXT-X-KEY:[^\n]*(?:METHOD=SAMPLE-AES|urn:uuid:|com\.widevine|com\.apple\.streamingkeydelivery|com\.microsoft\.playready)/i.test(text)) {
     return { drm: true, variants: [] };
   }
   if (text.indexOf('#EXT-X-STREAM-INF:') < 0) return { drm: false, variants: [] };
-  const lines = text.split(/
-?
-/), variants = [], seenUrl = {};
+  const lines = text.split(/\r?\n/), variants = [], seenUrl = {};
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].trim();
     if (line.indexOf('#EXT-X-STREAM-INF:') !== 0) continue;
@@ -1201,7 +1196,7 @@ async function getEpisodes(id) {
   if (!episodes.length) {
     let count = Number(ld.numberOfEpisodes) || watchMeta.count || 0;
     if (!count && detailRes.text) {
-      const em = /(\d+)\s*(?:b[öo]l[üu]m|episodes?)/i.exec(extractMainRegion(detailRes.text));
+      const em = /(\d+)\s*(?:b[öo]l[üu]m|episodes?)\b/i.exec(extractMainRegion(detailRes.text));
       if (em) count = parseInt(em[1], 10) || 0;
     }
     sourceTag = 'fallback';

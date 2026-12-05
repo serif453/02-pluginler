@@ -1,11 +1,11 @@
 /*
- * Drama Dizilerim Shorts plugini (02 IPTV, 2026-12-05, 1.0.3).
+ * Drama Dizilerim Shorts plugini (02 IPTV, 2026-12-05, 1.0.4).
  * 36 kısa dizi platformunu (FreeReels, NetShort, DramaWave, PineDrama, ReelShort, My Drama...) Türkçe altyazılı ve
  * Türkçe dublajlı olarak tek yerde sunar. Üyeliksiz ve kilitsizdir; bütün bölümler açıktır.
  *
  * Kullanılan adresler:
  *   /platformlar                                        → 36 platform + öne çıkan türler (tek hafif istek)
- *   /diziler · /populer · /p/<platform> · /kategori/<t> → katalog, sayfalama (?page=) ve sıralama (?sort=)
+ *   /populer · /diziler · /p/<platform> · /kategori/<t> → katalog, sayfalama (?page=) ve sıralama (?sort=)
  *   /turkce-dublaj-drama                                → Türkçe dublajlı diziler
  *   /diziler?q=<aranan>                                 → arama
  *   /dizi/<slug> · /izle/<slug>                         → dizi detayı, gerçek bölüm listesi ve sayısal dizi kimliği
@@ -121,6 +121,15 @@ function getHostname(urlStr) {
   }
 }
 
+function getPathname(urlStr) {
+  try {
+    const u = new URL(String(urlStr || ''));
+    return u.pathname + (u.search || '');
+  } catch (e) {
+    return '';
+  }
+}
+
 function isTrustedDomain(hostname) {
   const h = String(hostname || '').toLowerCase();
   return h === ROOT_HOST || h.endsWith('.' + ROOT_HOST);
@@ -176,6 +185,17 @@ function formatDebug(meta, extra) {
   if (m.error) parts.push(m.error);
   if (extra) parts.push(extra);
   return parts.join(' · ');
+}
+
+function emptyPageDiag(res) {
+  const html = String((res && res.text) || '');
+  const tM = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html);
+  const title = tM ? plain(tM[1]).slice(0, 35) : '-';
+  const path = getPathname(res && res.url) || '-';
+  const diziC = (html.match(/\/dizi\//gi) || []).length;
+  const serC = (html.match(/\/series\//gi) || []).length;
+  const kartC = (html.match(/class=["'][^"']*\bkart\b/gi) || []).length;
+  return 'yol:' + path + ' · d:' + diziC + '/s:' + serC + '/k:' + kartC + ' · ' + title;
 }
 
 function sleep(ms) {
@@ -828,7 +848,7 @@ function extractFirstImgAlt(fragment) {
 function readPlatforms(html) {
   const map = {};
   const out = [];
-  const re = /<a\b[^>]*\bhref\s*=\s*["']\/p\/([a-z0-9-]+)\/?(?:\?[^"']*)?["'][^>]*>([\s\S]*?)<\/a>/gi;
+  const re = /<a\b[^>]*\bhref\s*=\s*["'](?:https?:\/\/[^"'\/]+)?(?:\/tr)?\/p\/([a-z0-9-]+)\/?(?:\?[^"']*)?["'][^>]*>([\s\S]*?)<\/a>/gi;
   let m;
 
   while ((m = re.exec(String(html || '')))) {
@@ -863,7 +883,7 @@ function readPlatforms(html) {
 function readGenres(html) {
   const seen = {};
   const out = [];
-  const re = /<a\b[^>]*\bhref\s*=\s*["']\/kategori\/([a-z0-9-]+)\/?(?:\?[^"']*)?["'][^>]*>([\s\S]*?)<\/a>/gi;
+  const re = /<a\b[^>]*\bhref\s*=\s*["'](?:https?:\/\/[^"'\/]+)?(?:\/tr)?\/kategori\/([a-z0-9-]+)\/?(?:\?[^"']*)?["'][^>]*>([\s\S]*?)<\/a>/gi;
   let m;
 
   while ((m = re.exec(String(html || '')))) {
@@ -894,7 +914,7 @@ function parseCardsFromRegion(html, opts) {
   const out = [];
   const seen = {};
   const forceDubbed = Boolean(opts && opts.forceDubbed);
-  const re = /<a\b([^>]*\bhref\s*=\s*["']\/dizi\/([A-Za-z0-9_-]+)\/?(?:\?[^"']*)?["'][^>]*)>([\s\S]*?)<\/a>/gi;
+  const re = /<a\b([^>]*\bhref\s*=\s*["'](?:https?:\/\/[^"'\/]+)?(?:\/tr)?\/dizi\/([^"'\/?#]+)\/?(?:\?[^"']*)?["'][^>]*)>([\s\S]*?)<\/a>/gi;
   let m;
 
   while ((m = re.exec(String(html || '')))) {
@@ -1276,7 +1296,6 @@ async function getFilters() {
   let genres = [];
 
   try {
-    // /platformlar tek sayfada 36 platformu ve öne çıkan türleri birlikte taşır (hızlı, tek istek)
     const stRes = await httpRequest('/platformlar');
     if (stRes && stRes.ok && stRes.text) {
       platforms = readPlatforms(stRes.text);
@@ -1300,11 +1319,11 @@ async function getFilters() {
   const result = {
     filters: filters,
     sorts: [
-      { value: 'latest', label: 'Yeni eklenen' },
+      { value: 'popular', label: 'Popüler (Tüm zamanlar)' },
       { value: 'popular_weekly', label: 'Haftalık popüler' },
       { value: 'popular_monthly', label: 'Aylık popüler' },
       { value: 'popular_daily', label: 'Günlük popüler' },
-      { value: 'popular_yearly', label: 'Yıllık popüler' }
+      { value: 'latest', label: 'Yeni eklenen' }
     ],
     orders: [],
     partial: !platforms.length
@@ -1325,7 +1344,9 @@ async function getCatalog(query, page) {
   page = Math.max(1, parseInt(page, 10) || 1);
 
   let path;
+  let applySortParam = true;
   const notes = [];
+
   if (platform) {
     path = '/p/' + encodeURIComponent(platform);
     if (genre) notes.push('tur_birlesimi_yok');
@@ -1333,12 +1354,18 @@ async function getCatalog(query, page) {
     path = '/kategori/' + encodeURIComponent(genre);
   } else if (audio === 'dublaj') {
     path = '/turkce-dublaj-drama';
-  } else {
+  } else if (sort === 'latest') {
     path = '/diziler';
+    applySortParam = false;
+  } else {
+    path = '/populer';
+    if (!sort || sort === 'popular') applySortParam = false;
   }
 
   const params = [];
-  if (sort) params.push('sort=' + encodeURIComponent(sort));
+  if (applySortParam && sort && sort !== 'popular') {
+    params.push('sort=' + encodeURIComponent(sort));
+  }
   if (page > 1) params.push('page=' + page);
   const fullPath = path + (params.length ? '?' + params.join('&') : '');
 
@@ -1350,16 +1377,24 @@ async function getCatalog(query, page) {
   const isDubPage = path === '/turkce-dublaj-drama';
   let rawItems = res.ok ? readCards(res.text, { forceDubbed: isDubPage }) : [];
 
-  // /diziler hata verirse veya kart dönmezse /populer ile tek seferlik yedekle
-  if ((!res.ok || !rawItems.length) && path === '/diziler' && !sort) {
-    const fallbackPath = '/populer' + (page > 1 ? '?page=' + page : '');
-    const fb = await httpRequest(fallbackPath);
-    if (fb.ok) {
-      const fbItems = readCards(fb.text, { forceDubbed: false });
-      if (fbItems.length) {
-        res = fb;
-        rawItems = fbItems;
-        notes.push('yedek_populer');
+  // Filtresiz katalogda boş yanıt veya hata gelirse alternatif sayfalara otomatik yedekle
+  if ((!res.ok || !rawItems.length) && !platform && !genre && !isDubPage) {
+    const fallbacks = [];
+    const pageQ = page > 1 ? ('?page=' + page) : '';
+    if (path !== '/populer') fallbacks.push('/populer' + pageQ);
+    if (path !== '/diziler') fallbacks.push('/diziler' + pageQ);
+    if (page === 1) fallbacks.push('/');
+
+    for (let i = 0; i < fallbacks.length; i++) {
+      const fb = await httpRequest(fallbacks[i]);
+      if (fb.ok) {
+        const fbItems = readCards(fb.text, { forceDubbed: false });
+        if (fbItems.length) {
+          res = fb;
+          rawItems = fbItems;
+          notes.push('yedek:' + fallbacks[i]);
+          break;
+        }
       }
     }
   }
@@ -1383,6 +1418,8 @@ async function getCatalog(query, page) {
   }
 
   notes.push('dizi ' + items.length + (items.length !== rawItems.length ? '/' + rawItems.length : ''));
+  if (!rawItems.length) notes.push(emptyPageDiag(res));
+
   const output = {
     items: items,
     hasMore: hasMore,

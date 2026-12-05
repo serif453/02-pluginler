@@ -1,12 +1,11 @@
 /*
- * Drama Dizilerim Shorts plugini (02 IPTV, 2026-12-02, 1.0.2).
+ * Drama Dizilerim Shorts plugini (02 IPTV, 2026-12-05, 1.0.3).
  * 36 kısa dizi platformunu (FreeReels, NetShort, DramaWave, PineDrama, ReelShort, My Drama...) Türkçe altyazılı ve
  * Türkçe dublajlı olarak tek yerde sunar. Üyeliksiz ve kilitsizdir; bütün bölümler açıktır.
  *
  * Kullanılan adresler:
- *   /platformlar                                        → 36 platform ve dizi sayıları (HTML)
- *   /                                                   → öne çıkan kategoriler (HTML)
- *   /diziler · /p/<platform> · /kategori/<tür>          → katalog, sayfalama (?page=) ve sıralama (?sort=)
+ *   /platformlar                                        → 36 platform + öne çıkan türler (tek hafif istek)
+ *   /diziler · /populer · /p/<platform> · /kategori/<t> → katalog, sayfalama (?page=) ve sıralama (?sort=)
  *   /turkce-dublaj-drama                                → Türkçe dublajlı diziler
  *   /diziler?q=<aranan>                                 → arama
  *   /dizi/<slug> · /izle/<slug>                         → dizi detayı, gerçek bölüm listesi ve sayısal dizi kimliği
@@ -747,16 +746,6 @@ function extractMainRegion(html) {
   return m ? m[1] : s;
 }
 
-function findAnchorElements(html) {
-  const out = [];
-  const re = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
-  let m;
-  while ((m = re.exec(String(html || '')))) {
-    out.push({ attrs: parseAttrs(m[1]), inner: m[2] });
-  }
-  return out;
-}
-
 function extractInnerByClass(html, className) {
   const s = String(html || '');
   const openRe = /<([a-z][a-z0-9]*)\b([^>]*)>/gi;
@@ -834,27 +823,25 @@ function extractFirstImgAlt(fragment) {
   return String(a.alt || '').trim();
 }
 
-// ── Veri Çıkarıcılar ──
+// ── Hızlı Veri Çıkarıcılar (Türkçe Katalog) ──
 
 function readPlatforms(html) {
   const map = {};
   const out = [];
-  const anchors = findAnchorElements(html);
+  const re = /<a\b[^>]*\bhref\s*=\s*["']\/p\/([a-z0-9-]+)\/?(?:\?[^"']*)?["'][^>]*>([\s\S]*?)<\/a>/gi;
+  let m;
 
-  for (let i = 0; i < anchors.length; i++) {
-    const href = String(anchors[i].attrs.href || '');
-    const pm = /^\/p\/([a-z0-9-]+)\/?(?:\?.*)?$/i.exec(href);
-    if (!pm) continue;
-    const slug = pm[1].toLowerCase();
-    const txt = plain(anchors[i].inner);
+  while ((m = re.exec(String(html || '')))) {
+    const slug = m[1].toLowerCase();
+    const txt = plain(m[2]);
     if (!txt) continue;
 
     let label = txt;
     let count = 0;
-    const cm = /^(.*?)\s+([\d.]+)$/.exec(txt);
+    const cm = /^(.*?)\s+([\d.,]+)$/.exec(txt);
     if (cm) {
       label = cm[1].trim();
-      count = parseInt(cm[2].replace(/\./g, ''), 10) || 0;
+      count = parseInt(cm[2].replace(/[.,]/g, ''), 10) || 0;
     }
     if (!label) continue;
 
@@ -876,15 +863,13 @@ function readPlatforms(html) {
 function readGenres(html) {
   const seen = {};
   const out = [];
-  const anchors = findAnchorElements(html);
+  const re = /<a\b[^>]*\bhref\s*=\s*["']\/kategori\/([a-z0-9-]+)\/?(?:\?[^"']*)?["'][^>]*>([\s\S]*?)<\/a>/gi;
+  let m;
 
-  for (let i = 0; i < anchors.length; i++) {
-    const href = String(anchors[i].attrs.href || '');
-    const gm = /^\/kategori\/([a-z0-9-]+)\/?(?:\?.*)?$/i.exec(href);
-    if (!gm) continue;
-    const slug = gm[1].toLowerCase();
+  while ((m = re.exec(String(html || '')))) {
+    const slug = m[1].toLowerCase();
     if (slug === 'dublajli' || hasOwn.call(seen, slug)) continue;
-    const label = plain(anchors[i].inner).replace(/\s+[\d.]+$/, '').trim();
+    const label = plain(m[2]).replace(/\s+[\d.,]+$/, '').trim();
     if (!label || /tümünü gör/i.test(label)) continue;
     seen[slug] = true;
     out.push({ value: slug, label: label });
@@ -908,19 +893,18 @@ function readCards(html, opts) {
 function parseCardsFromRegion(html, opts) {
   const out = [];
   const seen = {};
-  const anchors = findAnchorElements(html);
   const forceDubbed = Boolean(opts && opts.forceDubbed);
+  const re = /<a\b([^>]*\bhref\s*=\s*["']\/dizi\/([A-Za-z0-9_-]+)\/?(?:\?[^"']*)?["'][^>]*)>([\s\S]*?)<\/a>/gi;
+  let m;
 
-  for (let i = 0; i < anchors.length; i++) {
-    const a = anchors[i];
-    const href = String(a.attrs.href || '');
-    const dm = /^\/dizi\/([A-Za-z0-9_-]+)\/?(?:\?.*)?$/.exec(href);
-    if (!dm) continue;
-    const slug = dm[1];
+  while ((m = re.exec(String(html || '')))) {
+    const attrText = m[1];
+    const slug = m[2];
+    const inner = m[3];
     if (hasOwn.call(seen, slug)) continue;
 
-    const inner = a.inner;
-    const isCard = hasClass(a.attrs['class'], 'kart') ||
+    const attrs = parseAttrs(attrText);
+    const isCard = hasClass(attrs['class'], 'kart') ||
       inner.indexOf('class="ad"') >= 0 ||
       inner.indexOf('<img') >= 0;
     if (!isCard) continue;
@@ -932,7 +916,7 @@ function parseCardsFromRegion(html, opts) {
     const title = plain(adHtml) ||
       (headingM ? plain(headingM[1]) : '') ||
       extractFirstImgAlt(inner) ||
-      String(a.attrs.title || a.attrs['aria-label'] || '').trim() ||
+      String(attrs.title || attrs['aria-label'] || '').trim() ||
       slugToTitle(slug);
 
     const poster = extractPosterFromHtml(inner);
@@ -978,23 +962,16 @@ function detectHasMore(html, currentPage, rawItemCount) {
   const s = String(html || '');
 
   if (/<link\b[^>]*\brel\s*=\s*["']?next["']?[^>]*>/i.test(s)) return true;
+  if (/<a\b[^>]*\brel\s*=\s*["']?next["']?[^>]*>/i.test(s)) return true;
 
-  const anchors = findAnchorElements(s);
   const nextPage = currentPage + 1;
   let maxPageFound = 0;
-
-  for (let i = 0; i < anchors.length; i++) {
-    const attrs = anchors[i].attrs;
-    const rel = String(attrs.rel || '').toLowerCase();
-    const href = String(attrs.href || '');
-    if (rel === 'next' && href) return true;
-
-    const pm = /[?&]page=(\d+)\b/i.exec(href);
-    if (pm) {
-      const pNum = parseInt(pm[1], 10);
-      if (pNum === nextPage) return true;
-      if (pNum > maxPageFound) maxPageFound = pNum;
-    }
+  const re = /[?&]page=(\d+)\b/gi;
+  let m;
+  while ((m = re.exec(s))) {
+    const pNum = parseInt(m[1], 10);
+    if (pNum === nextPage) return true;
+    if (pNum > maxPageFound) maxPageFound = pNum;
   }
 
   return maxPageFound > currentPage;
@@ -1027,7 +1004,8 @@ function parseTvJsonLd(html) {
 function parseWatchMetadata(html) {
   const s = String(html || '');
   const idM = /\bdata-id\s*=\s*["'](\d+)["']/i.exec(s);
-  const sonM = /\bdata-son\s*=\s*["'](\d+)["']/i.exec(s);
+  const sonM = /\bdata-son\s*=\s*["'](\d+)["']/i.exec(s) ||
+    /\bdata-bn\s*=\s*["'][^"']*\/\s*(\d+)\s*b[öo]l[üu]m["']/i.exec(s);
   const baslikM = /\bdata-baslik\s*=\s*["']([^"']+)["']/i.exec(s);
   const km = /\/k\/(\d+)-\d+\.webp/i.exec(s);
   return {
@@ -1260,11 +1238,22 @@ async function resolveSeriesId(slug, budget) {
 
   const job = (async function () {
     const w = await httpRequest('/izle/' + encodeURIComponent(slug), { budget: budget });
-    if (!w.ok || !w.text) return '';
-    const meta = parseWatchMetadata(w.text);
-    if (meta.numId) {
-      state.caches.seriesId.set(slug, meta.numId, LIMITS.SERIES_ID_TTL_MS);
-      return meta.numId;
+    if (w.ok && w.text) {
+      const meta = parseWatchMetadata(w.text);
+      if (meta.numId) {
+        state.caches.seriesId.set(slug, meta.numId, LIMITS.SERIES_ID_TTL_MS);
+        return meta.numId;
+      }
+    }
+    if (!budget || budget.canSpend(1)) {
+      const d = await httpRequest('/dizi/' + encodeURIComponent(slug), { budget: budget });
+      if (d.ok && d.text) {
+        const km = /\/k\/(\d+)-\d+\.webp/i.exec(d.text);
+        if (km) {
+          state.caches.seriesId.set(slug, km[1], LIMITS.SERIES_ID_TTL_MS);
+          return km[1];
+        }
+      }
     }
     return '';
   })();
@@ -1287,15 +1276,11 @@ async function getFilters() {
   let genres = [];
 
   try {
-    const results = await Promise.all([
-      httpRequest('/platformlar'),
-      httpRequest('/')
-    ]);
-    if (results[0] && results[0].ok && results[0].text) {
-      platforms = readPlatforms(results[0].text);
-    }
-    if (results[1] && results[1].ok && results[1].text) {
-      genres = readGenres(results[1].text);
+    // /platformlar tek sayfada 36 platformu ve öne çıkan türleri birlikte taşır (hızlı, tek istek)
+    const stRes = await httpRequest('/platformlar');
+    if (stRes && stRes.ok && stRes.text) {
+      platforms = readPlatforms(stRes.text);
+      genres = readGenres(stRes.text);
     }
   } catch (e) {}
 
@@ -1361,7 +1346,24 @@ async function getCatalog(query, page) {
   const cached = state.caches.catalog.get(cacheKey);
   if (cached) return cached;
 
-  const res = await httpRequest(fullPath);
+  let res = await httpRequest(fullPath);
+  const isDubPage = path === '/turkce-dublaj-drama';
+  let rawItems = res.ok ? readCards(res.text, { forceDubbed: isDubPage }) : [];
+
+  // /diziler hata verirse veya kart dönmezse /populer ile tek seferlik yedekle
+  if ((!res.ok || !rawItems.length) && path === '/diziler' && !sort) {
+    const fallbackPath = '/populer' + (page > 1 ? '?page=' + page : '');
+    const fb = await httpRequest(fallbackPath);
+    if (fb.ok) {
+      const fbItems = readCards(fb.text, { forceDubbed: false });
+      if (fbItems.length) {
+        res = fb;
+        rawItems = fbItems;
+        notes.push('yedek_populer');
+      }
+    }
+  }
+
   if (!res.ok) {
     return {
       items: [],
@@ -1371,8 +1373,6 @@ async function getCatalog(query, page) {
     };
   }
 
-  const isDubPage = path === '/turkce-dublaj-drama';
-  const rawItems = readCards(res.text, { forceDubbed: isDubPage });
   const hasMore = detectHasMore(res.text, page, rawItems.length);
 
   let items = rawItems;
@@ -1434,8 +1434,13 @@ async function getEpisodes(id) {
     watchMeta.title ||
     slugToTitle(slug);
   const desc = ld.description ? decode(String(ld.description)) : '';
-  const platform = (ld.productionCompany && ld.productionCompany.name)
+
+  let platform = (ld.productionCompany && ld.productionCompany.name)
     ? decode(String(ld.productionCompany.name)) : '';
+  if (!platform && detailRes.text) {
+    const sm = /<a[^>]*href="\/p\/[a-z0-9-]+"[^>]*>([\s\S]*?)<\/a>/i.exec(extractMainRegion(detailRes.text));
+    if (sm) platform = plain(sm[1]);
+  }
 
   let poster = null;
   if (Array.isArray(ld.image) && ld.image.length) {
@@ -1443,14 +1448,21 @@ async function getEpisodes(id) {
   } else if (typeof ld.image === 'string' && ld.image) {
     poster = abs(ld.image);
   } else if (detailRes.text) {
-    poster = extractPosterFromHtml(detailRes.text);
+    poster = extractPosterFromHtml(extractMainRegion(detailRes.text));
   }
 
   let episodes = (watchRes.ok && watchRes.text) ? extractRealEpisodesFromWatch(watchRes.text, slug) : [];
+  if (!episodes.length && detailRes.ok && detailRes.text) {
+    episodes = extractRealEpisodesFromWatch(detailRes.text, slug);
+  }
   let sourceTag = 'gercek';
 
   if (!episodes.length) {
-    const count = Number(ld.numberOfEpisodes) || watchMeta.count || 0;
+    let count = Number(ld.numberOfEpisodes) || watchMeta.count || 0;
+    if (!count && detailRes.text) {
+      const em = /(\d+)\s+b[öo]l[üu]m\b/i.exec(extractMainRegion(detailRes.text));
+      if (em) count = parseInt(em[1], 10) || 0;
+    }
     sourceTag = 'fallback';
     for (let n = 1; n <= count; n++) {
       episodes.push({ number: n, title: 'Bölüm ' + n });

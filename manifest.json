@@ -1,6 +1,6 @@
 {
   "name": "02 IPTV katalogları",
-  "version": "1.3.28",
+  "version": "1.3.29",
   "scrapers": [
     {
       "id": "sezonlukdizi",
@@ -113,6 +113,26 @@
       "name": "DirectDrama TR",
       "version": "1.0.0",
       "filename": "directdramatr.js",
+      "supportedTypes": [
+        "shorts"
+      ],
+      "enabled": true
+    },
+    {
+      "id": "dramadunyam",
+      "name": "DramaDünyam",
+      "version": "1.0.0",
+      "filename": "dramadunyam.js",
+      "supportedTypes": [
+        "shorts"
+      ],
+      "enabled": true
+    },
+    {
+      "id": "dramadunyamen",
+      "name": "DramaDünyam (EN)",
+      "version": "1.0.0",
+      "filename": "dramadunyamen.js",
       "supportedTypes": [
         "shorts"
       ],

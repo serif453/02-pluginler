@@ -1,18 +1,18 @@
 /*
- * Drama Dizilerim Shorts plugini (02 IPTV, 2026-12-05, 1.0.11).
+ * Drama Dizilerim Shorts plugini (02 IPTV, 2026-12-05, 1.0.12).
  * 36 kısa dizi platformunu (NetShort, FreeReels, DramaWave, PineDrama, ReelShort, My Drama...) sunar.
- * Kart bölüm sayısını en az 1 olarak korur, eksik/İngilizce sayfa yanıtlarında 36 platformu tamamlar
- * ve katalog/bölüm/oynatma akışını kesintisiz çalıştırır.
+ * Zaman aşımı ve takılma ("Plugin. Cevap vermedi") riskini azaltmak için istek akışını hızlandırır,
+ * 36 platformun tamamını korur ve katalog/bölüm/oynatma akışını çalıştırır.
  */
 
 const BASE = 'https://dramadizilerim.net';
 const ROOT_HOST = 'dramadizilerim.net';
 
 const LIMITS = {
-  MAX_REQUESTS_PER_CALL: 11,
+  MAX_REQUESTS_PER_CALL: 8,
   MAX_POW_Z: 22,
-  MAX_POW_ATTEMPTS: 250000,
-  MAX_POW_MS: 8000,
+  MAX_POW_ATTEMPTS: 200000,
+  MAX_POW_MS: 5000,
   POW_YIELD_INTERVAL: 2048,
   TICKET_DEFAULT_TTL_MS: 10 * 60 * 60 * 1000,
   FILTERS_TTL_MS: 30 * 60 * 1000,
@@ -1016,20 +1016,6 @@ async function getFilters() {
       if (!genres.length) genres = readGenres(dRes.text);
       if (platforms.length >= 25 && genres.length) liveLoaded = true;
     }
-    if (platforms.length < 25 || !genres.length) {
-      const pRes = await httpRequest('/platformlar');
-      if (pRes && pRes.ok && pRes.text) {
-        if (!platforms.length) platforms = readPlatforms(pRes.text);
-        if (!genres.length) genres = readGenres(pRes.text);
-      }
-    }
-    if (platforms.length < 25 || !genres.length) {
-      const sRes = await httpRequest('/en/studios');
-      if (sRes && sRes.ok && sRes.text) {
-        if (!platforms.length) platforms = readPlatforms(sRes.text);
-        if (!genres.length) genres = readGenres(sRes.text);
-      }
-    }
   } catch (e) {}
 
   platforms = mergePlatformsWithFallback(platforms);
@@ -1234,7 +1220,7 @@ async function getPlay(id, episode) {
   if (!ticket.ok && !budget.canSpend(1)) { state.lastPlayReason = ticket.reason || 'ticket_failed'; return []; }
 
   let playData = null, ticketRetries = 0, definiteErrors = 0, lastReason = 'unknown';
-  for (let attempt = 0; attempt < 4 && budget.canSpend(1); attempt++) {
+  for (let attempt = 0; attempt < 3 && budget.canSpend(1); attempt++) {
     const usedGen = ticket.generation;
     const res = await httpRequest('/api/play/' + encodeURIComponent(numId) + '/' + encodeURIComponent(epNum), {
       json: true, noCoalesce: true, cookie: ticket.cookie, referer: ref, budget: budget
@@ -1253,21 +1239,21 @@ async function getPlay(id, episode) {
     if (res.status === 404) { lastReason = 'not_found'; break; }
     if (res.errorType === 'network_error' || res.errorType === 'read_error') {
       lastReason = res.errorType;
-      await sleep(Math.min(4000, 400 * (1 << attempt)));
+      await sleep(Math.min(2000, 300 * (1 << attempt)));
       continue;
     }
     const j = res.json;
     if (!j || typeof j !== 'object') {
       lastReason = res.errorType || 'invalid_json';
-      if (res.status >= 500) { await sleep(Math.min(4000, 500 * (1 << attempt))); continue; }
+      if (res.status >= 500) { await sleep(Math.min(2000, 400 * (1 << attempt))); continue; }
       break;
     }
     if (j.durum === 'hazir' && j.url) { playData = j; lastReason = 'ok'; break; }
     if (j.durum === 'yok') { lastReason = String(j.neden || 'unavailable'); break; }
     lastReason = String(j.neden || j.durum || 'preparing');
     if (j.kesin && ++definiteErrors >= 2) break;
-    const serverWaitMs = (Number(j.bekle) > 0 ? Math.min(5, Number(j.bekle)) : 1) * 1000;
-    await sleep(Math.min(5000, Math.max(serverWaitMs, 500 * (1 << attempt))));
+    const serverWaitMs = (Number(j.bekle) > 0 ? Math.min(3, Number(j.bekle)) : 1) * 1000;
+    await sleep(Math.min(2500, Math.max(serverWaitMs, 400 * (1 << attempt))));
   }
 
   if (!playData || !playData.url) { state.lastPlayReason = lastReason; return []; }

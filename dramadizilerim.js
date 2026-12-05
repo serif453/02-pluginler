@@ -1,7 +1,8 @@
 /*
- * Drama Dizilerim Shorts plugini (02 IPTV, 2026-12-05, 1.0.14).
- * Kısa dizi platformlarını sunar; tüm platformları /diziler?provider=<slug> kataloğuna bağlar,
- * sayfa dışı menü/altbilgi linklerini ayıklar ve katalog/bölüm/oynatma akışını kesintisiz çalıştırır.
+ * Drama Dizilerim Shorts plugini (02 IPTV, 2026-12-05, 1.0.15).
+ * 36 kısa dizi platformunu (NetShort, FreeReels, DramaWave, PineDrama, ReelShort, My Drama...) Türkçe altyazılı ve
+ * Türkçe dublajlı olarak sunar. ShortsModels.kt SHORTS_ID kuralıyla (^[A-Za-z0-9._~-]{1,160}$) tam uyumludur;
+ * dil çerezi karışsa dahi en__ ön ekiyle kartları kaybetmez ve Türkçe oturumu geri kazanmayı dener.
  */
 
 const BASE = 'https://dramadizilerim.net';
@@ -41,8 +42,8 @@ const FALLBACK_PLATFORMS = [
   { value: 'mymuse', label: 'My Muse' },
   { value: 'reelpine', label: 'ReelPine' },
   { value: 'cubetv', label: 'CubeTV' },
-  { value: 'vibeshort', label: 'VibeShort' },
   { value: 'kalostv', label: 'KalosTV' },
+  { value: 'vibeshort', label: 'VibeShort' },
   { value: 'mydrama', label: 'My Drama' },
   { value: 'meloshort', label: 'MeloShort' },
   { value: 'dramabite', label: 'DramaBite' },
@@ -121,6 +122,8 @@ function createCache(maxSize) {
 
 const state = {
   origin: BASE,
+  langCookie: '',
+  langResetTried: false,
   ticket: { cookie: '', expiresAt: 0, generation: 0, inflight: null },
   inflightGets: new Map(),
   inflightIds: new Map(),
@@ -192,6 +195,10 @@ function decode(text) {
 
 function plain(h) { return decode(String(h || '').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim(); }
 
+function sanitizeShortsId(raw) {
+  return String(raw || '').trim().replace(/[^A-Za-z0-9._~-]/g, '').slice(0, 160);
+}
+
 function cleanPlatformLabel(rawText, slug) {
   let s = String(rawText || '').trim();
   s = s.replace(/(?:\s+|·|\|)?\s*[\d.,]+\s*(?:dizi|diziler|series|titles?|shows?|bölüm|ep)?\s*$/i, '').trim();
@@ -206,6 +213,14 @@ function stripChromeRegions(html) {
   let s = String(html || '');
   s = s.replace(/<(?:header|nav|footer|aside)\b[^>]*>[\s\S]*?<\/(?:header|nav|footer|aside)>/gi, ' ');
   return s;
+}
+
+function isEnglishHtml(html) {
+  const s = String(html || '');
+  if (/<html\b[^>]*\blang\s*=\s*["']en\b/i.test(s.slice(0, 600))) return true;
+  const hasEn = /\/en\/series\//i.test(s);
+  const hasTr = /\/dizi\//i.test(s);
+  return hasEn && !hasTr;
 }
 
 function mergePlatformsWithFallback(liveList) {
@@ -229,6 +244,7 @@ function mergePlatformsWithFallback(liveList) {
 function formatDebug(meta, extra) {
   const m = meta || { status: 0, size: 0, host: '' };
   const parts = ['kod ' + (m.status || 0), Math.round((m.size || 0) / 1024) + ' KB', m.host || '?'];
+  if (m.cf) parts.push('cf:' + m.cf);
   if (m.error) parts.push(m.error);
   if (extra) parts.push(extra);
   return parts.join(' · ');
@@ -338,26 +354,33 @@ function mergeCookieString(prev, entries) {
   return out.join('; ');
 }
 
+function joinCookieStrings(a, b) {
+  if (!a) return b || '';
+  if (!b) return a;
+  return a + '; ' + b;
+}
+
 async function httpRequest(target, opts) {
   opts = opts || {};
   const isAbsolute = /^https?:\/\//i.test(target);
   const url = isAbsolute ? target : (root() + target);
   const method = String(opts.method || 'GET').toUpperCase();
+  const effectiveCookie = opts.skipLangCookie ? (opts.cookie || '') : joinCookieStrings(state.langCookie, opts.cookie || '');
   const canCoalesce = method === 'GET' && !opts.noCoalesce;
-  const coalesceKey = canCoalesce ? (url + '|' + (opts.json ? '1' : '0') + '|' + (opts.cookie || '')) : '';
+  const coalesceKey = canCoalesce ? (url + '|' + (opts.json ? '1' : '0') + '|' + effectiveCookie) : '';
 
   if (canCoalesce && state.inflightGets.has(coalesceKey)) return state.inflightGets.get(coalesceKey);
   if (opts.budget && !opts.budget.spend()) {
-    return { status: 0, ok: false, text: '', json: null, cookieEntries: [], errorType: 'budget_exhausted', meta: { status: 0, size: 0, host: getHostname(url), error: 'istek_siniri' } };
+    return { status: 0, ok: false, text: '', json: null, cookieEntries: [], errorType: 'budget_exhausted', meta: { status: 0, size: 0, host: getHostname(url), error: 'istek_siniri', cf: '' } };
   }
 
   const run = (async function () {
     const headers = {
       'Accept': opts.accept || (opts.json ? 'application/json' : 'text/html,application/xhtml+xml'),
-      'Accept-Language': 'tr-TR,tr;q=0.9,en;q=0.8'
+      'Accept-Language': 'tr-TR,tr;q=0.9'
     };
     if (opts.referer !== false) headers['Referer'] = opts.referer || (root() + '/');
-    if (opts.cookie && isTrustedDomain(getHostname(url))) headers['Cookie'] = opts.cookie;
+    if (effectiveCookie && isTrustedDomain(getHostname(url))) headers['Cookie'] = effectiveCookie;
     if (method === 'POST') {
       headers['Content-Type'] = 'application/json';
       if (isTrustedDomain(getHostname(url))) headers['Origin'] = root();
@@ -368,7 +391,7 @@ async function httpRequest(target, opts) {
 
     let res;
     try { res = await fetch(url, init); } catch (e) {
-      return { status: 0, ok: false, text: '', json: null, cookieEntries: [], errorType: 'network_error', errorMessage: String((e && e.message) || e).slice(0, 140), meta: { status: 0, size: 0, host: getHostname(url), error: 'ag_hatasi' } };
+      return { status: 0, ok: false, text: '', json: null, cookieEntries: [], errorType: 'network_error', errorMessage: String((e && e.message) || e).slice(0, 140), meta: { status: 0, size: 0, host: getHostname(url), error: 'ag_hatasi', cf: '' } };
     }
 
     const finalUrl = (res && res.url) ? String(res.url) : url;
@@ -379,11 +402,18 @@ async function httpRequest(target, opts) {
 
     let text = '';
     try { text = await res.text(); } catch (e) {
-      return { status: res.status || 0, ok: false, text: '', json: null, cookieEntries: [], errorType: 'read_error', errorMessage: String((e && e.message) || e).slice(0, 140), meta: { status: res.status || 0, size: 0, host: finalHost, error: 'okuma_hatasi' } };
+      return { status: res.status || 0, ok: false, text: '', json: null, cookieEntries: [], errorType: 'read_error', errorMessage: String((e && e.message) || e).slice(0, 140), meta: { status: res.status || 0, size: 0, host: finalHost, error: 'okuma_hatasi', cf: '' } };
     }
 
+    let cfNote = '';
+    try {
+      if (res && res.headers && typeof res.headers.get === 'function') {
+        cfNote = res.headers.get('x-02-cf') || '';
+      }
+    } catch (e) {}
+
     const cookieEntries = parseSetCookieList(res);
-    const meta = { status: res.status || 0, size: text.length, host: finalHost, error: '' };
+    const meta = { status: res.status || 0, size: text.length, host: finalHost, error: '', cf: cfNote };
     let json = null, errorType = '';
 
     if (opts.json) {
@@ -406,6 +436,20 @@ async function httpRequest(target, opts) {
     run.finally(function () { state.inflightGets.delete(coalesceKey); });
   }
   return run;
+}
+
+async function tryRecoverTurkishSession() {
+  if (state.langResetTried) return false;
+  state.langResetTried = true;
+  const home = await httpRequest('/', { noCoalesce: true, skipLangCookie: true });
+  if (home && home.ok && home.cookieEntries && home.cookieEntries.length) {
+    const merged = mergeCookieString('', home.cookieEntries);
+    if (merged) {
+      state.langCookie = merged;
+      return true;
+    }
+  }
+  return false;
 }
 
 function utf8Bytes(str) {
@@ -736,7 +780,8 @@ function parseCardsFromRegion(html, opts) {
   function scanWith(pattern, isEnPath) {
     let m;
     while ((m = pattern.exec(String(html || '')))) {
-      const attrText = m[1], slug = m[2], inner = m[3];
+      const attrText = m[1], rawSlug = m[2], inner = m[3];
+      const slug = sanitizeShortsId(rawSlug);
       if (!slug || hasOwn.call(seen, slug)) continue;
       const attrs = parseAttrs(attrText);
       const isCard = hasClass(attrs['class'], 'kart') || inner.indexOf('class="ad"') >= 0 || inner.indexOf('<img') >= 0;
@@ -763,17 +808,20 @@ function parseCardsFromRegion(html, opts) {
         if (!platform) platform = cleanPlatformLabel(alt2Html.split('·')[0], '');
       }
 
+      const itemId = sanitizeShortsId(isEnPath ? ('en__' + slug) : slug);
+      if (!itemId) continue;
+
       if (poster) {
         const km = /\/k\/(\d+)-\d+\.webp/i.exec(poster);
-        if (km) state.caches.seriesId.set(slug, km[1], LIMITS.SERIES_ID_TTL_MS);
+        if (km) state.caches.seriesId.set(itemId, km[1], LIMITS.SERIES_ID_TTL_MS);
       }
 
       out.push({
-        id: isEnPath ? ('en:' + slug) : slug,
+        id: itemId,
         title: title,
         poster: poster,
         episodes: epCount,
-        badge: isDubbed ? 'Dublajlı' : 'Altyazılı',
+        badge: isDubbed ? 'Dublajlı' : (isEnPath ? 'EN' : 'Altyazılı'),
         platform: platform
       });
     }
@@ -976,6 +1024,7 @@ function parseHlsMasterPlaylist(playlistText, masterUrl) {
 
 function parseSlugInput(rawId) {
   const s = String(rawId || '').trim();
+  if (s.indexOf('en__') === 0) return { isEn: true, slug: s.slice(4).trim() };
   if (s.indexOf('en:') === 0) return { isEn: true, slug: s.slice(3).trim() };
   return { isEn: false, slug: s };
 }
@@ -983,7 +1032,7 @@ function parseSlugInput(rawId) {
 async function resolveSeriesId(rawId, budget) {
   const info = parseSlugInput(rawId);
   const slug = info.slug;
-  const cacheKey = (info.isEn ? 'en:' : '') + slug;
+  const cacheKey = info.isEn ? ('en__' + slug) : slug;
   const cached = state.caches.seriesId.get(cacheKey);
   if (cached) return cached;
   if (state.inflightIds.has(cacheKey)) return state.inflightIds.get(cacheKey);
@@ -1013,19 +1062,59 @@ async function getFilters() {
   const cached = state.caches.filters.get('tr');
   if (cached) return cached;
 
-  let platforms = [], genres = [], liveLoaded = false;
+  let platforms = [], genres = [], liveTurkish = false;
   try {
-    const dRes = await httpRequest('/diziler');
-    if (dRes && dRes.ok && dRes.text) {
-      platforms = readSelectOptions(dRes.text, 'provider');
-      genres = readSelectOptions(dRes.text, 'genre', { dublajli: true });
-      if (!platforms.length) platforms = readPlatforms(dRes.text);
-      if (!genres.length) genres = readGenres(dRes.text);
-      if (platforms.length >= 25 && genres.length) liveLoaded = true;
+    let pRes = await httpRequest('/platformlar');
+    if (pRes && pRes.ok && isEnglishHtml(pRes.text)) {
+      if (await tryRecoverTurkishSession()) {
+        pRes = await httpRequest('/platformlar', { noCoalesce: true });
+      }
+    }
+    if (pRes && pRes.ok && pRes.text) {
+      const enPage = isEnglishHtml(pRes.text);
+      platforms = readPlatforms(pRes.text);
+      genres = readGenres(pRes.text);
+      if (!enPage && platforms.length >= 25) {
+        liveTurkish = true;
+      }
+    }
+
+    if (!liveTurkish || !genres.length) {
+      let dRes = await httpRequest('/diziler');
+      if (dRes && dRes.ok && isEnglishHtml(dRes.text)) {
+        if (await tryRecoverTurkishSession()) {
+          dRes = await httpRequest('/diziler', { noCoalesce: true });
+        }
+      }
+      if (dRes && dRes.ok && dRes.text) {
+        const enPage = isEnglishHtml(dRes.text);
+        const selP = readSelectOptions(dRes.text, 'provider');
+        const selG = readSelectOptions(dRes.text, 'genre', { dublajli: true });
+        if (!enPage && selP.length >= 25) {
+          if (platforms.length < selP.length) {
+            const countMap = {};
+            for (let i = 0; i < platforms.length; i++) if (platforms[i].count) countMap[platforms[i].value] = platforms[i].count;
+            platforms = selP.map(function (o) {
+              const item = { value: o.value, label: o.label };
+              if (countMap[o.value]) item.count = countMap[o.value];
+              return item;
+            });
+          }
+          liveTurkish = true;
+        } else if (!platforms.length) {
+          platforms = readPlatforms(dRes.text);
+        }
+        if (selG.length) genres = selG;
+        else if (!genres.length) genres = readGenres(dRes.text);
+      }
     }
   } catch (e) {}
 
-  platforms = mergePlatformsWithFallback(platforms);
+  if (liveTurkish) {
+    platforms = mergePlatformsWithFallback(platforms);
+  } else if (!platforms.length) {
+    platforms = FALLBACK_PLATFORMS;
+  }
   if (!genres.length) genres = FALLBACK_GENRES;
 
   const result = {
@@ -1050,10 +1139,10 @@ async function getFilters() {
       { value: 'latest', label: 'Yeni eklenen' }
     ],
     orders: [],
-    partial: !liveLoaded
+    partial: !liveTurkish
   };
 
-  if (liveLoaded) state.caches.filters.set('tr', result, LIMITS.FILTERS_TTL_MS);
+  if (liveTurkish) state.caches.filters.set('tr', result, LIMITS.FILTERS_TTL_MS);
   return result;
 }
 
@@ -1076,40 +1165,47 @@ async function getCatalog(query, page) {
   page = Math.max(1, parseInt(page, 10) || 1);
 
   const hasCombo = Boolean((platform && genre) || (audio === 'dublaj' && (platform || genre)));
-  let fullPath = '', fallbackPath = '', serverDubFiltered = false;
+  let fullPath = '', fallbackPaths = [], serverDubFiltered = false;
   const notes = [];
 
   if (hasCombo) {
     fullPath = buildFilteredDizilerPath(platform, genre, audio, sort, page);
     serverDubFiltered = (audio === 'dublaj');
+    if (platform) fallbackPaths.push('/p/' + encodeURIComponent(platform) + (page > 1 ? '?page=' + page : ''));
   } else if (platform) {
-    fullPath = buildFilteredDizilerPath(platform, '', '', sort, page);
     const p = [];
     if (sort && sort !== 'popular_yearly' && sort !== 'popular') p.push('sort=' + encodeURIComponent(sort));
     if (page > 1) p.push('page=' + page);
-    fallbackPath = '/p/' + encodeURIComponent(platform) + (p.length ? '?' + p.join('&') : '');
+    const qs = p.length ? '?' + p.join('&') : '';
+    fullPath = '/p/' + encodeURIComponent(platform) + qs;
+    fallbackPaths.push(buildFilteredDizilerPath(platform, '', '', sort, page));
+    fallbackPaths.push('/en/studio/' + encodeURIComponent(platform) + (page > 1 ? '?page=' + page : ''));
   } else if (genre) {
     const p = [];
     if (sort && sort !== 'popular_yearly' && sort !== 'popular') p.push('sort=' + encodeURIComponent(sort));
     if (page > 1) p.push('page=' + page);
-    fullPath = '/kategori/' + encodeURIComponent(genre) + (p.length ? '?' + p.join('&') : '');
-    fallbackPath = buildFilteredDizilerPath('', genre, '', sort, page);
+    const qs = p.length ? '?' + p.join('&') : '';
+    fullPath = '/kategori/' + encodeURIComponent(genre) + qs;
+    fallbackPaths.push(buildFilteredDizilerPath('', genre, '', sort, page));
+    fallbackPaths.push('/en/genre/' + encodeURIComponent(genre) + (page > 1 ? '?page=' + page : ''));
   } else if (audio === 'dublaj') {
     const p = [];
     if (sort && sort !== 'popular_yearly' && sort !== 'popular') p.push('sort=' + encodeURIComponent(sort));
     if (page > 1) p.push('page=' + page);
-    fullPath = '/turkce-dublaj-drama' + (p.length ? '?' + p.join('&') : '');
-    fallbackPath = buildFilteredDizilerPath('', '', 'dublaj', sort, page);
+    const qs = p.length ? '?' + p.join('&') : '';
+    fullPath = '/turkce-dublaj-drama' + qs;
+    fallbackPaths.push(buildFilteredDizilerPath('', '', 'dublaj', sort, page));
     serverDubFiltered = true;
   } else if (sort === 'latest') {
     fullPath = '/diziler' + (page > 1 ? '?page=' + page : '');
-    fallbackPath = '/populer' + (page > 1 ? '?page=' + page : '');
+    fallbackPaths.push('/populer' + (page > 1 ? '?page=' + page : ''));
   } else {
     const p = [];
     if (sort && sort !== 'popular_yearly' && sort !== 'popular') p.push('sort=' + encodeURIComponent(sort));
     if (page > 1) p.push('page=' + page);
-    fullPath = '/populer' + (p.length ? '?' + p.join('&') : '');
-    fallbackPath = '/diziler' + (p.length ? '?' + p.join('&') : '');
+    const qs = p.length ? '?' + p.join('&') : '';
+    fullPath = '/populer' + qs;
+    fallbackPaths.push('/diziler' + qs);
   }
 
   const cacheKey = fullPath + '|aud:' + audio;
@@ -1117,16 +1213,28 @@ async function getCatalog(query, page) {
   if (cached) return cached;
 
   let res = await httpRequest(fullPath);
+  if (res.ok && isEnglishHtml(res.text)) {
+    if (await tryRecoverTurkishSession()) {
+      const retry = await httpRequest(fullPath, { noCoalesce: true });
+      if (retry.ok) res = retry;
+    }
+  }
+
   let rawItems = res.ok ? readCards(res.text, { forceDubbed: serverDubFiltered }) : [];
 
-  if ((!res.ok || !rawItems.length) && fallbackPath && fallbackPath !== fullPath) {
-    const fb = await httpRequest(fallbackPath);
-    if (fb.ok) {
-      const fbItems = readCards(fb.text, { forceDubbed: serverDubFiltered });
-      if (fbItems.length) {
-        res = fb;
-        rawItems = fbItems;
-        notes.push('yedek');
+  if (!res.ok || !rawItems.length) {
+    for (let i = 0; i < fallbackPaths.length; i++) {
+      const fp = fallbackPaths[i];
+      if (!fp || fp === fullPath) continue;
+      const fb = await httpRequest(fp);
+      if (fb.ok) {
+        const fbItems = readCards(fb.text, { forceDubbed: serverDubFiltered });
+        if (fbItems.length) {
+          res = fb;
+          rawItems = fbItems;
+          notes.push('yedek');
+          break;
+        }
       }
     }
   }
@@ -1140,9 +1248,10 @@ async function getCatalog(query, page) {
   if (audio === 'dublaj' && !serverDubFiltered) items = rawItems.filter(function (x) { return x.badge === 'Dublajlı'; });
   else if (audio === 'orijinal') items = rawItems.filter(function (x) { return x.badge !== 'Dublajlı'; });
 
+  if (isEnglishHtml(res.text)) notes.push('dil:EN');
   notes.push('dizi ' + items.length + (items.length !== rawItems.length ? '/' + rawItems.length : ''));
   const output = { items: items, hasMore: hasMore, total: -1, debug: formatDebug(res.meta, notes.join(' · ')) };
-  if (rawItems.length > 0) state.caches.catalog.set(cacheKey, output, LIMITS.CATALOG_TTL_MS);
+  if (rawItems.length > 0 && !isEnglishHtml(res.text)) state.caches.catalog.set(cacheKey, output, LIMITS.CATALOG_TTL_MS);
   return output;
 }
 
@@ -1150,7 +1259,7 @@ async function getEpisodes(id) {
   const info = parseSlugInput(id);
   const slug = info.slug;
   if (!slug) return { episodes: [], debug: 'kimlik_eksik' };
-  const cacheKey = (info.isEn ? 'en:' : '') + slug;
+  const cacheKey = info.isEn ? ('en__' + slug) : slug;
   const cached = state.caches.episodes.get(cacheKey);
   if (cached) return cached;
 
@@ -1310,10 +1419,17 @@ async function getSearch(text) {
   const cached = state.caches.search.get(cacheKey);
   if (cached) return cached;
 
-  const res = await httpRequest('/diziler?q=' + encodeURIComponent(q));
+  let res = await httpRequest('/diziler?q=' + encodeURIComponent(q));
+  let items = res.ok ? readCards(res.text) : [];
+  if (!items.length) {
+    const enRes = await httpRequest('/en/series?q=' + encodeURIComponent(q));
+    if (enRes.ok) {
+      const enItems = readCards(enRes.text);
+      if (enItems.length) { res = enRes; items = enItems; }
+    }
+  }
   if (!res.ok) return { items: [], hasMore: false, total: -1, debug: formatDebug(res.meta, res.errorMessage || res.errorType || 'arama_hatasi') };
 
-  const items = readCards(res.text);
   const output = { items: items, hasMore: false, total: items.length, debug: formatDebug(res.meta, 'sonuç ' + items.length) };
   state.caches.search.set(cacheKey, output, LIMITS.SEARCH_TTL_MS);
   return output;

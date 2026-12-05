@@ -1,7 +1,8 @@
 /*
- * Drama Dizilerim Shorts plugini (02 IPTV, 2026-12-05, 1.0.6).
- * 36 kısa dizi platformunu (NetShort, FreeReels, DramaWave, PineDrama, ReelShort, My Drama...) Türkçe altyazılı ve
- * Türkçe dublajlı olarak tek yerde sunar. Üyeliksiz ve kilitsizdir; bütün bölümler açıktır.
+ * Drama Dizilerim Shorts plugini (02 IPTV, 2026-12-05, 1.0.7).
+ * 36 kısa dizi platformunu (NetShort, FreeReels, DramaWave, PineDrama, ReelShort, My Drama...) sunar.
+ * Sunucu Türkçe sayfa döndürürse /dizi/ kartlarını, ağ/IP sebebiyle İngilizce sayfa döndürürse
+ * /en/series/ kartlarını da okuyarak boş kalmayı engeller.
  */
 
 const BASE = 'https://dramadizilerim.net';
@@ -188,26 +189,6 @@ function formatDebug(meta, extra) {
   if (m.error) parts.push(m.error);
   if (extra) parts.push(extra);
   return parts.join(' · ');
-}
-
-function isWrongLanguageOrEmptyHtml(html) {
-  const s = String(html || '');
-  const enSeries = (s.match(/\/en\/series\//gi) || []).length;
-  const trDizi = (s.match(/\/dizi\//gi) || []).length;
-  if (enSeries > 0 && trDizi === 0) return true;
-  if (/watch short dramas/i.test(s) && trDizi === 0) return true;
-  return false;
-}
-
-function emptyPageDiag(res) {
-  const html = String((res && res.text) || '');
-  const tM = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html);
-  const title = tM ? plain(tM[1]).slice(0, 32) : '-';
-  const path = getPathname(res && res.url) || '-';
-  const diziC = (html.match(/\/dizi\//gi) || []).length;
-  const enC = (html.match(/\/en\/series\//gi) || []).length;
-  const kartC = (html.match(/class=["'][^"']*\bkart\b/gi) || []).length;
-  return 'yol:' + path + ' · d:' + diziC + '/en:' + enC + '/k:' + kartC + ' · ' + title;
 }
 
 function sleep(ms) {
@@ -656,7 +637,7 @@ function readSelectOptions(html, selectName, excludeMap) {
 
 function readPlatforms(html) {
   const map = {}, out = [];
-  const re = /<a\b[^>]*\bhref\s*=\s*["'](?:https?:\/\/[^"'\/]+)?(?:\/tr)?\/p\/([a-z0-9-]+)\/?(?:\?[^"']*)?["'][^>]*>([\s\S]*?)<\/a>/gi;
+  const re = /<a\b[^>]*\bhref\s*=\s*["'](?:https?:\/\/[^"'\/]+)?(?:\/(?:tr|en))?\/(?:p|studio)\/([a-z0-9-]+)\/?(?:\?[^"']*)?["'][^>]*>([\s\S]*?)<\/a>/gi;
   let m;
   while ((m = re.exec(String(html || '')))) {
     const slug = m[1].toLowerCase();
@@ -678,13 +659,13 @@ function readPlatforms(html) {
 
 function readGenres(html) {
   const seen = {}, out = [];
-  const re = /<a\b[^>]*\bhref\s*=\s*["'](?:https?:\/\/[^"'\/]+)?(?:\/tr)?\/kategori\/([a-z0-9-]+)\/?(?:\?[^"']*)?["'][^>]*>([\s\S]*?)<\/a>/gi;
+  const re = /<a\b[^>]*\bhref\s*=\s*["'](?:https?:\/\/[^"'\/]+)?(?:\/(?:tr|en))?\/(?:kategori|genre)\/([a-z0-9-]+)\/?(?:\?[^"']*)?["'][^>]*>([\s\S]*?)<\/a>/gi;
   let m;
   while ((m = re.exec(String(html || '')))) {
     const slug = m[1].toLowerCase();
     if (slug === 'dublajli' || hasOwn.call(seen, slug)) continue;
     const label = plain(m[2]).replace(/\s+[\d.,]+$/, '').trim();
-    if (!label || /tümünü gör/i.test(label)) continue;
+    if (!label || /tümünü gör|see all/i.test(label)) continue;
     seen[slug] = true;
     out.push({ value: slug, label: label });
   }
@@ -694,7 +675,6 @@ function readGenres(html) {
 function slugToTitle(slug) { return String(slug || '').replace(/[-_]+/g, ' ').trim(); }
 
 function readCards(html, opts) {
-  if (isWrongLanguageOrEmptyHtml(html)) return [];
   const region = extractMainRegion(html);
   let items = parseCardsFromRegion(region, opts);
   if (!items.length && region !== html) items = parseCardsFromRegion(html, opts);
@@ -704,49 +684,57 @@ function readCards(html, opts) {
 function parseCardsFromRegion(html, opts) {
   const out = [], seen = {};
   const forceDubbed = Boolean(opts && opts.forceDubbed);
-  const re = /<a\b([^>]*\bhref\s*=\s*["'](?:https?:\/\/[^"'\/]+)?(?:\/tr)?\/dizi\/([^"'\/?#]+)\/?(?:\?[^"']*)?["'][^>]*)>([\s\S]*?)<\/a>/gi;
-  let m;
-  while ((m = re.exec(String(html || '')))) {
-    const attrText = m[1], slug = m[2], inner = m[3];
-    if (hasOwn.call(seen, slug)) continue;
-    const attrs = parseAttrs(attrText);
-    const isCard = hasClass(attrs['class'], 'kart') || inner.indexOf('class="ad"') >= 0 || inner.indexOf('<img') >= 0;
-    if (!isCard) continue;
-    seen[slug] = true;
+  const re = /<a\b([^>]*\bhref\s*=\s*["'](?:https?:\/\/[^"'\/]+)?(?:\/tr|\/en\/series)?\/(?:dizi|series)?\/?([^"'\/?#]+)\/?(?:\?[^"']*)?["'][^>]*)>([\s\S]*?)<\/a>/gi;
+  const cardRe = /<a\b([^>]*\bhref\s*=\s*["'](?:https?:\/\/[^"'\/]+)?(?:\/tr)?\/dizi\/([^"'\/?#]+)\/?(?:\?[^"']*)?["'][^>]*)>([\s\S]*?)<\/a>/gi;
+  const enCardRe = /<a\b([^>]*\bhref\s*=\s*["'](?:https?:\/\/[^"'\/]+)?\/en\/series\/([^"'\/?#]+)\/?(?:\?[^"']*)?["'][^>]*)>([\s\S]*?)<\/a>/gi;
 
-    const adHtml = extractInnerByClass(inner, 'ad');
-    const headingM = /<h[2-4][^>]*>([\s\S]*?)<\/h[2-4]>/i.exec(inner);
-    const title = plain(adHtml) || (headingM ? plain(headingM[1]) : '') || extractFirstImgAlt(inner) || String(attrs.title || attrs['aria-label'] || '').trim() || slugToTitle(slug);
-    const poster = extractPosterFromHtml(inner);
-    const epsHtml = extractInnerByClass(inner, 'eps');
-    let epsM = /(\d+)/.exec(plain(epsHtml));
-    if (!epsM) epsM = /(\d+)\s*b[öo]l[üu]m/i.exec(plain(inner));
+  function scanWith(pattern, isEnPath) {
+    let m;
+    while ((m = pattern.exec(String(html || '')))) {
+      const attrText = m[1], slug = m[2], inner = m[3];
+      if (!slug || hasOwn.call(seen, slug)) continue;
+      const attrs = parseAttrs(attrText);
+      const isCard = hasClass(attrs['class'], 'kart') || inner.indexOf('class="ad"') >= 0 || inner.indexOf('<img') >= 0;
+      if (!isCard) continue;
+      seen[slug] = true;
 
-    const rozetTxt = plain(extractInnerByClass(inner, 'rozet') || extractInnerByClass(inner, 'badge'));
-    const isDubbed = forceDubbed || /dublaj|dubbing|\btr\s*dub/i.test(rozetTxt) || /dublaj|dubbing|\btr\s*dub/i.test(title) || /(?:^|-)dublaj(?:li)?(?:$|-)/i.test(slug);
+      const adHtml = extractInnerByClass(inner, 'ad');
+      const headingM = /<h[2-4][^>]*>([\s\S]*?)<\/h[2-4]>/i.exec(inner);
+      const title = plain(adHtml) || (headingM ? plain(headingM[1]) : '') || extractFirstImgAlt(inner) || String(attrs.title || attrs['aria-label'] || '').trim() || slugToTitle(slug);
+      const poster = extractPosterFromHtml(inner);
+      const epsHtml = extractInnerByClass(inner, 'eps');
+      let epsM = /(\d+)/.exec(plain(epsHtml));
+      if (!epsM) epsM = /(\d+)\s*(?:b[öo]l[üu]m|ep\b|episodes?)/i.exec(plain(inner));
 
-    const alt2Html = extractInnerByClass(inner, 'z-alt2');
-    let platform = '';
-    if (alt2Html) {
-      const beforeTag = alt2Html.split('<')[0];
-      platform = plain(beforeTag).split('·')[0].trim();
-      if (!platform) platform = plain(alt2Html).split('·')[0].trim();
+      const rozetTxt = plain(extractInnerByClass(inner, 'rozet') || extractInnerByClass(inner, 'badge'));
+      const isDubbed = forceDubbed || /dublaj|dubbing|\btr\s*dub/i.test(rozetTxt) || /dublaj|dubbing|\btr\s*dub/i.test(title) || /(?:^|-)dublaj(?:li)?(?:$|-)/i.test(slug);
+
+      const alt2Html = extractInnerByClass(inner, 'z-alt2');
+      let platform = '';
+      if (alt2Html) {
+        const beforeTag = alt2Html.split('<')[0];
+        platform = plain(beforeTag).split('·')[0].trim();
+        if (!platform) platform = plain(alt2Html).split('·')[0].trim();
+      }
+
+      if (poster) {
+        const km = /\/k\/(\d+)-\d+\.webp/i.exec(poster);
+        if (km) state.caches.seriesId.set(slug, km[1], LIMITS.SERIES_ID_TTL_MS);
+      }
+
+      out.push({
+        id: isEnPath ? ('en:' + slug) : slug,
+        title: title,
+        poster: poster,
+        episodes: epsM ? parseInt(epsM[1], 10) : 0,
+        badge: isDubbed ? 'Dublajlı' : (isEnPath ? 'EN' : 'Altyazılı'),
+        platform: platform
+      });
     }
-
-    if (poster) {
-      const km = /\/k\/(\d+)-\d+\.webp/i.exec(poster);
-      if (km) state.caches.seriesId.set(slug, km[1], LIMITS.SERIES_ID_TTL_MS);
-    }
-
-    out.push({
-      id: slug,
-      title: title,
-      poster: poster,
-      episodes: epsM ? parseInt(epsM[1], 10) : 0,
-      badge: isDubbed ? 'Dublajlı' : 'Altyazılı',
-      platform: platform
-    });
   }
+
+  scanWith(cardRe, false);
+  if (!out.length) scanWith(enCardRe, true);
   return out;
 }
 
@@ -804,7 +792,7 @@ function parseWatchMetadata(html) {
 
 function cleanEpisodeTitle(rawText, epNum) {
   const txt = plain(rawText);
-  if (!txt || /^\d+$/.test(txt) || /^(?:b[öo]l[üu]m\s*\d+|\d+\s*\.?\s*b[öo]l[üu]m)$/i.test(txt)) return 'Bölüm ' + epNum;
+  if (!txt || /^\d+$/.test(txt) || /^(?:b[öo]l[üu]m\s*\d+|\d+\s*\.?\s*b[öo]l[üu]m|ep\s*\d+|episode\s*\d+)$/i.test(txt)) return 'Bölüm ' + epNum;
   return txt;
 }
 
@@ -823,7 +811,7 @@ function extractRealEpisodesFromWatch(html, slug) {
   const elemRe = /<(a|button)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
   let m;
   const escapedSlug = slug.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const slugLinkRe = new RegExp('/izle/' + escapedSlug + '(?:\\?[^"\']*\\be=(\\d+))?$', 'i');
+  const slugLinkRe = new RegExp('/(?:izle|en/series)/' + escapedSlug + '(?:\\?[^"\']*\\be=(\\d+))?$', 'i');
   while ((m = elemRe.exec(listScope))) {
     const attrs = parseAttrs(m[2]);
     let num = 0;
@@ -940,27 +928,39 @@ function parseHlsMasterPlaylist(playlistText, masterUrl) {
   return { drm: false, variants: dedup };
 }
 
-async function resolveSeriesId(slug, budget) {
-  const cached = state.caches.seriesId.get(slug);
+function parseSlugInput(rawId) {
+  const s = String(rawId || '').trim();
+  if (s.indexOf('en:') === 0) return { isEn: true, slug: s.slice(3).trim() };
+  return { isEn: false, slug: s };
+}
+
+async function resolveSeriesId(rawId, budget) {
+  const info = parseSlugInput(rawId);
+  const slug = info.slug;
+  const cacheKey = (info.isEn ? 'en:' : '') + slug;
+  const cached = state.caches.seriesId.get(cacheKey);
   if (cached) return cached;
-  if (state.inflightIds.has(slug)) return state.inflightIds.get(slug);
+  if (state.inflightIds.has(cacheKey)) return state.inflightIds.get(cacheKey);
+
   const job = (async function () {
-    const w = await httpRequest('/izle/' + encodeURIComponent(slug), { budget: budget });
+    const primaryPath = info.isEn ? ('/en/series/' + encodeURIComponent(slug) + '/episode-1') : ('/izle/' + encodeURIComponent(slug));
+    const w = await httpRequest(primaryPath, { budget: budget });
     if (w.ok && w.text) {
       const meta = parseWatchMetadata(w.text);
-      if (meta.numId) { state.caches.seriesId.set(slug, meta.numId, LIMITS.SERIES_ID_TTL_MS); return meta.numId; }
+      if (meta.numId) { state.caches.seriesId.set(cacheKey, meta.numId, LIMITS.SERIES_ID_TTL_MS); return meta.numId; }
     }
     if (!budget || budget.canSpend(1)) {
-      const d = await httpRequest('/dizi/' + encodeURIComponent(slug), { budget: budget });
+      const detailPath = info.isEn ? ('/en/series/' + encodeURIComponent(slug)) : ('/dizi/' + encodeURIComponent(slug));
+      const d = await httpRequest(detailPath, { budget: budget });
       if (d.ok && d.text) {
         const km = /\/k\/(\d+)-\d+\.webp/i.exec(d.text);
-        if (km) { state.caches.seriesId.set(slug, km[1], LIMITS.SERIES_ID_TTL_MS); return km[1]; }
+        if (km) { state.caches.seriesId.set(cacheKey, km[1], LIMITS.SERIES_ID_TTL_MS); return km[1]; }
       }
     }
     return '';
   })();
-  state.inflightIds.set(slug, job);
-  try { return await job; } finally { state.inflightIds.delete(slug); }
+  state.inflightIds.set(cacheKey, job);
+  try { return await job; } finally { state.inflightIds.delete(cacheKey); }
 }
 
 async function getFilters() {
@@ -970,7 +970,7 @@ async function getFilters() {
   let platforms = [], genres = [], liveLoaded = false;
   try {
     const dRes = await httpRequest('/diziler');
-    if (dRes && dRes.ok && dRes.text && !isWrongLanguageOrEmptyHtml(dRes.text)) {
+    if (dRes && dRes.ok && dRes.text) {
       platforms = readSelectOptions(dRes.text, 'provider');
       genres = readSelectOptions(dRes.text, 'genre', { dublajli: true });
       if (!platforms.length) platforms = readPlatforms(dRes.text);
@@ -979,9 +979,17 @@ async function getFilters() {
     }
     if (!platforms.length || !genres.length) {
       const pRes = await httpRequest('/platformlar');
-      if (pRes && pRes.ok && pRes.text && !isWrongLanguageOrEmptyHtml(pRes.text)) {
+      if (pRes && pRes.ok && pRes.text) {
         if (!platforms.length) platforms = readPlatforms(pRes.text);
         if (!genres.length) genres = readGenres(pRes.text);
+        if (platforms.length) liveLoaded = true;
+      }
+    }
+    if (!platforms.length || !genres.length) {
+      const sRes = await httpRequest('/en/studios');
+      if (sRes && sRes.ok && sRes.text) {
+        if (!platforms.length) platforms = readPlatforms(sRes.text);
+        if (!genres.length) genres = readGenres(sRes.text);
         if (platforms.length) liveLoaded = true;
       }
     }
@@ -1103,22 +1111,25 @@ async function getCatalog(query, page) {
   else if (audio === 'orijinal') items = rawItems.filter(function (x) { return x.badge !== 'Dublajlı'; });
 
   notes.push('dizi ' + items.length + (items.length !== rawItems.length ? '/' + rawItems.length : ''));
-  if (!rawItems.length) notes.push(emptyPageDiag(res));
-
   const output = { items: items, hasMore: hasMore, total: -1, debug: formatDebug(res.meta, notes.join(' · ')) };
   if (rawItems.length > 0) state.caches.catalog.set(cacheKey, output, LIMITS.CATALOG_TTL_MS);
   return output;
 }
 
 async function getEpisodes(id) {
-  const slug = String(id || '').trim();
+  const info = parseSlugInput(id);
+  const slug = info.slug;
   if (!slug) return { episodes: [], debug: 'kimlik_eksik' };
-  const cached = state.caches.episodes.get(slug);
+  const cacheKey = (info.isEn ? 'en:' : '') + slug;
+  const cached = state.caches.episodes.get(cacheKey);
   if (cached) return cached;
 
+  const detailPath = info.isEn ? ('/en/series/' + encodeURIComponent(slug)) : ('/dizi/' + encodeURIComponent(slug));
+  const watchPath = info.isEn ? ('/en/series/' + encodeURIComponent(slug) + '/episode-1') : ('/izle/' + encodeURIComponent(slug));
+
   const results = await Promise.all([
-    httpRequest('/dizi/' + encodeURIComponent(slug)),
-    httpRequest('/izle/' + encodeURIComponent(slug))
+    httpRequest(detailPath),
+    httpRequest(watchPath)
   ]);
   const detailRes = results[0], watchRes = results[1];
   if (!detailRes.ok && !watchRes.ok) {
@@ -1127,10 +1138,10 @@ async function getEpisodes(id) {
 
   const ld = (detailRes.ok && detailRes.text) ? (parseTvJsonLd(detailRes.text) || {}) : {};
   const watchMeta = (watchRes.ok && watchRes.text) ? parseWatchMetadata(watchRes.text) : { numId: '', count: 0, title: '' };
-  if (watchMeta.numId) state.caches.seriesId.set(slug, watchMeta.numId, LIMITS.SERIES_ID_TTL_MS);
+  if (watchMeta.numId) state.caches.seriesId.set(cacheKey, watchMeta.numId, LIMITS.SERIES_ID_TTL_MS);
   else if (detailRes.ok && detailRes.text) {
     const km = /\/k\/(\d+)-\d+\.webp/i.exec(detailRes.text);
-    if (km) state.caches.seriesId.set(slug, km[1], LIMITS.SERIES_ID_TTL_MS);
+    if (km) state.caches.seriesId.set(cacheKey, km[1], LIMITS.SERIES_ID_TTL_MS);
   }
 
   const h1M = detailRes.text ? /<h1[^>]*>([\s\S]*?)<\/h1>/i.exec(detailRes.text) : null;
@@ -1139,7 +1150,7 @@ async function getEpisodes(id) {
 
   let platform = (ld.productionCompany && ld.productionCompany.name) ? decode(String(ld.productionCompany.name)) : '';
   if (!platform && detailRes.text) {
-    const sm = /<a[^>]*href="\/p\/[a-z0-9-]+"[^>]*>([\s\S]*?)<\/a>/i.exec(extractMainRegion(detailRes.text));
+    const sm = /<a[^>]*href="\/(?:p|en\/studio)\/[a-z0-9-]+"[^>]*>([\s\S]*?)<\/a>/i.exec(extractMainRegion(detailRes.text));
     if (sm) platform = plain(sm[1]);
   }
 
@@ -1155,7 +1166,7 @@ async function getEpisodes(id) {
   if (!episodes.length) {
     let count = Number(ld.numberOfEpisodes) || watchMeta.count || 0;
     if (!count && detailRes.text) {
-      const em = /(\d+)\s+b[öo]l[üu]m\b/i.exec(extractMainRegion(detailRes.text));
+      const em = /(\d+)\s*(?:b[öo]l[üu]m|episodes?)\b/i.exec(extractMainRegion(detailRes.text));
       if (em) count = parseInt(em[1], 10) || 0;
     }
     sourceTag = 'fallback';
@@ -1164,7 +1175,7 @@ async function getEpisodes(id) {
 
   const refMeta = detailRes.ok ? detailRes.meta : watchRes.meta;
   const output = { title: title, poster: poster, description: desc, platform: platform, episodes: episodes, debug: formatDebug(refMeta, 'bölüm ' + episodes.length + ' (' + sourceTag + ')') };
-  if (episodes.length > 0) state.caches.episodes.set(slug, output, LIMITS.EPISODES_TTL_MS);
+  if (episodes.length > 0) state.caches.episodes.set(cacheKey, output, LIMITS.EPISODES_TTL_MS);
   return output;
 }
 
@@ -1174,8 +1185,11 @@ async function getPlay(id, episode) {
   state.lastPlayReason = '';
   if (!slug || !(epNum >= 1)) { state.lastPlayReason = 'invalid_args'; return []; }
 
+  const info = parseSlugInput(slug);
   const budget = createBudget(LIMITS.MAX_REQUESTS_PER_CALL);
-  const ref = root() + '/izle/' + encodeURIComponent(slug);
+  const ref = info.isEn
+    ? (root() + '/en/series/' + encodeURIComponent(info.slug) + '/episode-' + encodeURIComponent(epNum))
+    : (root() + '/izle/' + encodeURIComponent(info.slug));
   const numId = await resolveSeriesId(slug, budget);
   if (!numId) { state.lastPlayReason = 'id_missing'; return []; }
 

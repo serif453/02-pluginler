@@ -1,17 +1,7 @@
 /*
- * Drama Dizilerim Shorts plugini (02 IPTV, 2026-12-05, 1.0.5).
+ * Drama Dizilerim Shorts plugini (02 IPTV, 2026-12-05, 1.0.6).
  * 36 kısa dizi platformunu (NetShort, FreeReels, DramaWave, PineDrama, ReelShort, My Drama...) Türkçe altyazılı ve
  * Türkçe dublajlı olarak tek yerde sunar. Üyeliksiz ve kilitsizdir; bütün bölümler açıktır.
- *
- * Kullanılan adresler:
- *   /diziler (#z-filtre)                                → 36 platform, 80 tür, birleşik filtreleme (?provider=&genre=&dubbed=1&sort=)
- *   /platformlar                                        → yedek platform + tür listesi
- *   /populer · /p/<platform> · /kategori/<tür>          → katalog, sayfalama (?page=) ve sıralama (?sort=)
- *   /turkce-dublaj-drama                                → Türkçe dublajlı diziler
- *   /diziler?q=<aranan>                                 → arama
- *   /dizi/<slug> · /izle/<slug>                         → dizi detayı, gerçek bölüm listesi ve sayısal dizi kimliği
- *   /api/b (GET + POST)                                 → SHA-256 tarayıcı bileti (__Host-b çerezi)
- *   /api/play/<diziId>/<bölüm>                          → { durum, tur, url, alt: [{ dil, src }], coz }
  */
 
 const BASE = 'https://dramadizilerim.net';
@@ -83,8 +73,6 @@ const SHA_K = new Int32Array([
 
 const hasOwn = Object.prototype.hasOwnProperty;
 
-// ── Yardımcı Durum ve Önbellekler ──
-
 function createCache(maxSize) {
   const store = new Map();
   return {
@@ -116,12 +104,7 @@ function createCache(maxSize) {
 
 const state = {
   origin: BASE,
-  ticket: {
-    cookie: '',
-    expiresAt: 0,
-    generation: 0,
-    inflight: null
-  },
+  ticket: { cookie: '', expiresAt: 0, generation: 0, inflight: null },
   inflightGets: new Map(),
   inflightIds: new Map(),
   caches: {
@@ -147,27 +130,17 @@ function createBudget(max) {
   };
 }
 
-// ── URL, Metin ve Debug Yardımcıları ──
-
-function root() {
-  return state.origin || BASE;
-}
+function root() { return state.origin || BASE; }
 
 function getHostname(urlStr) {
-  try {
-    return new URL(String(urlStr || '')).hostname.toLowerCase();
-  } catch (e) {
-    return '';
-  }
+  try { return new URL(String(urlStr || '')).hostname.toLowerCase(); } catch (e) { return ''; }
 }
 
 function getPathname(urlStr) {
   try {
     const u = new URL(String(urlStr || ''));
     return u.pathname + (u.search || '');
-  } catch (e) {
-    return '';
-  }
+  } catch (e) { return ''; }
 }
 
 function isTrustedDomain(hostname) {
@@ -186,11 +159,7 @@ function abs(u, baseUrl) {
   if (/^https?:\/\//i.test(s)) return s;
   if (s.indexOf('//') === 0) return 'https:' + s;
   const base = baseUrl || (root() + '/');
-  try {
-    return new URL(s, base).href;
-  } catch (e) {
-    return root() + (s.charAt(0) === '/' ? s : '/' + s);
-  }
+  try { return new URL(s, base).href; } catch (e) { return root() + (s.charAt(0) === '/' ? s : '/' + s); }
 }
 
 function decode(text) {
@@ -211,61 +180,53 @@ function decode(text) {
     .replace(/&amp;/g, '&');
 }
 
-function plain(h) {
-  return decode(String(h || '').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
-}
+function plain(h) { return decode(String(h || '').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim(); }
 
 function formatDebug(meta, extra) {
   const m = meta || { status: 0, size: 0, host: '' };
-  const parts = [
-    'kod ' + (m.status || 0),
-    Math.round((m.size || 0) / 1024) + ' KB',
-    m.host || '?'
-  ];
+  const parts = ['kod ' + (m.status || 0), Math.round((m.size || 0) / 1024) + ' KB', m.host || '?'];
   if (m.error) parts.push(m.error);
   if (extra) parts.push(extra);
   return parts.join(' · ');
 }
 
+function isWrongLanguageOrEmptyHtml(html) {
+  const s = String(html || '');
+  const enSeries = (s.match(/\/en\/series\//gi) || []).length;
+  const trDizi = (s.match(/\/dizi\//gi) || []).length;
+  if (enSeries > 0 && trDizi === 0) return true;
+  if (/watch short dramas/i.test(s) && trDizi === 0) return true;
+  return false;
+}
+
 function emptyPageDiag(res) {
   const html = String((res && res.text) || '');
   const tM = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html);
-  const title = tM ? plain(tM[1]).slice(0, 35) : '-';
+  const title = tM ? plain(tM[1]).slice(0, 32) : '-';
   const path = getPathname(res && res.url) || '-';
   const diziC = (html.match(/\/dizi\//gi) || []).length;
+  const enC = (html.match(/\/en\/series\//gi) || []).length;
   const kartC = (html.match(/class=["'][^"']*\bkart\b/gi) || []).length;
-  return 'yol:' + path + ' · d:' + diziC + '/k:' + kartC + ' · ' + title;
+  return 'yol:' + path + ' · d:' + diziC + '/en:' + enC + '/k:' + kartC + ' · ' + title;
 }
 
 function sleep(ms) {
   return new Promise(function (resolve) {
-    if (typeof setTimeout === 'function' && ms > 0) {
-      setTimeout(resolve, ms);
-    } else {
-      Promise.resolve().then(resolve);
-    }
+    if (typeof setTimeout === 'function' && ms > 0) setTimeout(resolve, ms);
+    else Promise.resolve().then(resolve);
   });
 }
 
-function yieldMicrotask() {
-  return Promise.resolve();
-}
-
-// ── Cookie Yönetimi ──
+function yieldMicrotask() { return Promise.resolve(); }
 
 function splitSetCookieHeader(raw) {
   const lines = [];
   if (Array.isArray(raw)) {
-    for (let i = 0; i < raw.length; i++) {
-      if (raw[i]) lines.push(String(raw[i]));
-    }
+    for (let i = 0; i < raw.length; i++) if (raw[i]) lines.push(String(raw[i]));
   } else if (raw) {
     const byLine = String(raw).split(/\r?\n/);
-    for (let i = 0; i < byLine.length; i++) {
-      if (byLine[i].trim()) lines.push(byLine[i].trim());
-    }
+    for (let i = 0; i < byLine.length; i++) if (byLine[i].trim()) lines.push(byLine[i].trim());
   }
-
   const out = [];
   for (let i = 0; i < lines.length; i++) {
     const parts = lines[i].split(/,\s*(?=[^;,\s=]+=)/);
@@ -281,31 +242,22 @@ function parseSetCookieList(res) {
   let raw = '';
   try {
     if (res && res.headers) {
-      if (typeof res.headers.getSetCookie === 'function') {
-        raw = res.headers.getSetCookie();
-      } else if (typeof res.headers.get === 'function') {
-        raw = res.headers.get('set-cookie') || res.headers.get('Set-Cookie') || '';
-      }
+      if (typeof res.headers.getSetCookie === 'function') raw = res.headers.getSetCookie();
+      else if (typeof res.headers.get === 'function') raw = res.headers.get('set-cookie') || res.headers.get('Set-Cookie') || '';
     }
   } catch (e) {}
-
   const entries = [];
   const list = splitSetCookieHeader(raw);
   const now = Date.now();
-
   for (let i = 0; i < list.length; i++) {
     const segs = list[i].split(';');
     const pair = (segs[0] || '').trim();
     const eq = pair.indexOf('=');
     if (eq <= 0) continue;
-
     const name = pair.slice(0, eq).trim();
     const value = pair.slice(eq + 1).trim();
     if (!name) continue;
-
-    let expiresAt = 0;
-    let deleted = false;
-
+    let expiresAt = 0, deleted = false;
     for (let j = 1; j < segs.length; j++) {
       const attr = segs[j].trim();
       const aeq = attr.indexOf('=');
@@ -314,29 +266,19 @@ function parseSetCookieList(res) {
       const av = attr.slice(aeq + 1).trim();
       if (ak === 'max-age') {
         const sec = parseInt(av, 10);
-        if (Number.isFinite(sec)) {
-          if (sec <= 0) deleted = true;
-          else expiresAt = now + sec * 1000;
-        }
+        if (Number.isFinite(sec)) { if (sec <= 0) deleted = true; else expiresAt = now + sec * 1000; }
       } else if (ak === 'expires' && !expiresAt) {
         const ts = Date.parse(av);
-        if (Number.isFinite(ts)) {
-          if (ts <= now) deleted = true;
-          else expiresAt = ts;
-        }
+        if (Number.isFinite(ts)) { if (ts <= now) deleted = true; else expiresAt = ts; }
       }
     }
-
     if (!expiresAt && !deleted && name === '__Host-b') {
       const tm = /^(\d{9,11})\./.exec(value);
       if (tm) {
         const tsMs = parseInt(tm[1], 10) * 1000;
-        if (tsMs > now && tsMs < now + 30 * 24 * 60 * 60 * 1000) {
-          expiresAt = tsMs;
-        }
+        if (tsMs > now && tsMs < now + 30 * 24 * 60 * 60 * 1000) expiresAt = tsMs;
       }
     }
-
     entries.push({ name: name, value: value, expiresAt: expiresAt, deleted: deleted });
   }
   return entries;
@@ -345,7 +287,6 @@ function parseSetCookieList(res) {
 function mergeCookieString(prev, entries) {
   const map = {};
   const order = [];
-
   if (prev) {
     const parts = String(prev).split(';');
     for (let i = 0; i < parts.length; i++) {
@@ -359,18 +300,12 @@ function mergeCookieString(prev, entries) {
       map[k] = v;
     }
   }
-
   for (let i = 0; i < entries.length; i++) {
     const e = entries[i];
     if (!e || !e.name) continue;
-    if (e.deleted || e.value === '') {
-      delete map[e.name];
-    } else {
-      if (!hasOwn.call(map, e.name)) order.push(e.name);
-      map[e.name] = e.value;
-    }
+    if (e.deleted || e.value === '') delete map[e.name];
+    else { if (!hasOwn.call(map, e.name)) order.push(e.name); map[e.name] = e.value; }
   }
-
   const out = [];
   for (let i = 0; i < order.length; i++) {
     const k = order[i];
@@ -378,8 +313,6 @@ function mergeCookieString(prev, entries) {
   }
   return out.join('; ');
 }
-
-// ── HTTP İstemcisi ──
 
 async function httpRequest(target, opts) {
   opts = opts || {};
@@ -389,20 +322,9 @@ async function httpRequest(target, opts) {
   const canCoalesce = method === 'GET' && !opts.noCoalesce;
   const coalesceKey = canCoalesce ? (url + '|' + (opts.json ? '1' : '0') + '|' + (opts.cookie || '')) : '';
 
-  if (canCoalesce && state.inflightGets.has(coalesceKey)) {
-    return state.inflightGets.get(coalesceKey);
-  }
-
+  if (canCoalesce && state.inflightGets.has(coalesceKey)) return state.inflightGets.get(coalesceKey);
   if (opts.budget && !opts.budget.spend()) {
-    return {
-      status: 0,
-      ok: false,
-      text: '',
-      json: null,
-      cookieEntries: [],
-      errorType: 'budget_exhausted',
-      meta: { status: 0, size: 0, host: getHostname(url), error: 'istek_siniri' }
-    };
+    return { status: 0, ok: false, text: '', json: null, cookieEntries: [], errorType: 'budget_exhausted', meta: { status: 0, size: 0, host: getHostname(url), error: 'istek_siniri' } };
   }
 
   const run = (async function () {
@@ -410,12 +332,8 @@ async function httpRequest(target, opts) {
       'Accept': opts.accept || (opts.json ? 'application/json' : 'text/html,application/xhtml+xml'),
       'Accept-Language': 'tr-TR,tr;q=0.9,en;q=0.8'
     };
-    if (opts.referer !== false) {
-      headers['Referer'] = opts.referer || (root() + '/');
-    }
-    if (opts.cookie && isTrustedDomain(getHostname(url))) {
-      headers['Cookie'] = opts.cookie;
-    }
+    if (opts.referer !== false) headers['Referer'] = opts.referer || (root() + '/');
+    if (opts.cookie && isTrustedDomain(getHostname(url))) headers['Cookie'] = opts.cookie;
     if (method === 'POST') {
       headers['Content-Type'] = 'application/json';
       if (isTrustedDomain(getHostname(url))) headers['Origin'] = root();
@@ -425,144 +343,72 @@ async function httpRequest(target, opts) {
     if (opts.body !== undefined) init.body = opts.body;
 
     let res;
-    try {
-      res = await fetch(url, init);
-    } catch (e) {
-      return {
-        status: 0,
-        ok: false,
-        text: '',
-        json: null,
-        cookieEntries: [],
-        errorType: 'network_error',
-        errorMessage: String((e && e.message) || e).slice(0, 140),
-        meta: { status: 0, size: 0, host: getHostname(url), error: 'ag_hatasi' }
-      };
+    try { res = await fetch(url, init); } catch (e) {
+      return { status: 0, ok: false, text: '', json: null, cookieEntries: [], errorType: 'network_error', errorMessage: String((e && e.message) || e).slice(0, 140), meta: { status: 0, size: 0, host: getHostname(url), error: 'ag_hatasi' } };
     }
 
     const finalUrl = (res && res.url) ? String(res.url) : url;
     const finalHost = getHostname(finalUrl);
     if (!isAbsolute && isPrimaryHost(finalHost)) {
-      try {
-        state.origin = new URL(finalUrl).origin;
-      } catch (e) {}
+      try { state.origin = new URL(finalUrl).origin; } catch (e) {}
     }
 
     let text = '';
-    try {
-      text = await res.text();
-    } catch (e) {
-      return {
-        status: res.status || 0,
-        ok: false,
-        text: '',
-        json: null,
-        cookieEntries: [],
-        errorType: 'read_error',
-        errorMessage: String((e && e.message) || e).slice(0, 140),
-        meta: { status: res.status || 0, size: 0, host: finalHost, error: 'okuma_hatasi' }
-      };
+    try { text = await res.text(); } catch (e) {
+      return { status: res.status || 0, ok: false, text: '', json: null, cookieEntries: [], errorType: 'read_error', errorMessage: String((e && e.message) || e).slice(0, 140), meta: { status: res.status || 0, size: 0, host: finalHost, error: 'okuma_hatasi' } };
     }
 
     const cookieEntries = parseSetCookieList(res);
-    const meta = {
-      status: res.status || 0,
-      size: text.length,
-      host: finalHost,
-      error: ''
-    };
-
-    let json = null;
-    let errorType = '';
+    const meta = { status: res.status || 0, size: text.length, host: finalHost, error: '' };
+    let json = null, errorType = '';
 
     if (opts.json) {
-      if (!text.trim()) {
-        errorType = 'empty_body';
-      } else {
-        try {
-          json = JSON.parse(text);
-        } catch (e) {
-          errorType = 'invalid_json';
-        }
-      }
+      if (!text.trim()) errorType = 'empty_body';
+      else { try { json = JSON.parse(text); } catch (e) { errorType = 'invalid_json'; } }
     } else if (!text.trim()) {
       errorType = 'empty_body';
     }
 
-    if (res.status === 412) {
-      errorType = 'http_412';
-    } else if (res.status >= 500) {
-      errorType = errorType === 'invalid_json' ? 'http_5xx_invalid_json' : 'http_5xx';
-    } else if (res.status >= 400) {
-      errorType = 'http_4xx';
-    }
-
+    if (res.status === 412) errorType = 'http_412';
+    else if (res.status >= 500) errorType = errorType === 'invalid_json' ? 'http_5xx_invalid_json' : 'http_5xx';
+    else if (res.status >= 400) errorType = 'http_4xx';
     if (errorType && !res.ok) meta.error = errorType;
 
-    return {
-      status: res.status || 0,
-      ok: Boolean(res.ok),
-      url: finalUrl,
-      text: text,
-      json: json,
-      cookieEntries: cookieEntries,
-      errorType: errorType,
-      meta: meta
-    };
+    return { status: res.status || 0, ok: Boolean(res.ok), url: finalUrl, text: text, json: json, cookieEntries: cookieEntries, errorType: errorType, meta: meta };
   })();
 
   if (canCoalesce) {
     state.inflightGets.set(coalesceKey, run);
-    run.finally(function () {
-      state.inflightGets.delete(coalesceKey);
-    });
+    run.finally(function () { state.inflightGets.delete(coalesceKey); });
   }
-
   return run;
 }
-
-// ── UTF-8, SHA-256 ve Midstate PoW ──
 
 function utf8Bytes(str) {
   const s = String(str || '');
   const bytes = [];
   for (let i = 0; i < s.length; i++) {
     let cp = s.charCodeAt(i);
-    if (cp < 0x80) {
-      bytes.push(cp);
-    } else if (cp < 0x800) {
-      bytes.push(0xc0 | (cp >> 6), 0x80 | (cp & 0x3f));
-    } else if (cp >= 0xd800 && cp <= 0xdbff && i + 1 < s.length) {
+    if (cp < 0x80) bytes.push(cp);
+    else if (cp < 0x800) bytes.push(0xc0 | (cp >> 6), 0x80 | (cp & 0x3f));
+    else if (cp >= 0xd800 && cp <= 0xdbff && i + 1 < s.length) {
       const next = s.charCodeAt(i + 1);
       if (next >= 0xdc00 && next <= 0xdfff) {
         cp = ((cp - 0xd800) << 10) + (next - 0xdc00) + 0x10000;
         i++;
-        bytes.push(
-          0xf0 | (cp >> 18),
-          0x80 | ((cp >> 12) & 0x3f),
-          0x80 | ((cp >> 6) & 0x3f),
-          0x80 | (cp & 0x3f)
-        );
-      } else {
-        bytes.push(0xef, 0xbf, 0xbd);
-      }
-    } else if (cp >= 0xd800 && cp <= 0xdfff) {
-      bytes.push(0xef, 0xbf, 0xbd);
-    } else {
-      bytes.push(0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
-    }
+        bytes.push(0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3f), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
+      } else bytes.push(0xef, 0xbf, 0xbd);
+    } else if (cp >= 0xd800 && cp <= 0xdfff) bytes.push(0xef, 0xbf, 0xbd);
+    else bytes.push(0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
   }
   return bytes;
 }
 
 function compressBlock(st, w, offset, m) {
-  let a = st[0], bb = st[1], c = st[2], d = st[3];
-  let e = st[4], f = st[5], g = st[6], hh = st[7];
-
+  let a = st[0], bb = st[1], c = st[2], d = st[3], e = st[4], f = st[5], g = st[6], hh = st[7];
   for (let j = 0; j < 64; j++) {
-    if (j < 16) {
-      m[j] = w[offset + j];
-    } else {
+    if (j < 16) m[j] = w[offset + j];
+    else {
       const x = m[j - 15], y = m[j - 2];
       const s0 = ((x >>> 7) | (x << 25)) ^ ((x >>> 18) | (x << 14)) ^ (x >>> 3);
       const s1 = ((y >>> 17) | (y << 15)) ^ ((y >>> 19) | (y << 13)) ^ (y >>> 10);
@@ -574,29 +420,17 @@ function compressBlock(st, w, offset, m) {
     const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
     const maj = (a & bb) ^ (a & c) ^ (bb & c);
     const t2 = (S0 + maj) | 0;
-
-    hh = g; g = f; f = e; e = (d + t1) | 0;
-    d = c; c = bb; bb = a; a = (t1 + t2) | 0;
+    hh = g; g = f; f = e; e = (d + t1) | 0; d = c; c = bb; bb = a; a = (t1 + t2) | 0;
   }
-
-  st[0] = (st[0] + a) | 0;
-  st[1] = (st[1] + bb) | 0;
-  st[2] = (st[2] + c) | 0;
-  st[3] = (st[3] + d) | 0;
-  st[4] = (st[4] + e) | 0;
-  st[5] = (st[5] + f) | 0;
-  st[6] = (st[6] + g) | 0;
-  st[7] = (st[7] + hh) | 0;
+  st[0] = (st[0] + a) | 0; st[1] = (st[1] + bb) | 0; st[2] = (st[2] + c) | 0; st[3] = (st[3] + d) | 0;
+  st[4] = (st[4] + e) | 0; st[5] = (st[5] + f) | 0; st[6] = (st[6] + g) | 0; st[7] = (st[7] + hh) | 0;
 }
 
 function leadingZeroBits(words) {
   let total = 0;
   for (let i = 0; i < words.length; i++) {
     const x = words[i] >>> 0;
-    if (x === 0) {
-      total += 32;
-      continue;
-    }
+    if (x === 0) { total += 32; continue; }
     total += Math.clz32(x);
     break;
   }
@@ -612,11 +446,7 @@ async function solvePow(seed, rawZ) {
   const fullBlocks = prefixBytes.length >> 6;
   const remOffset = fullBlocks << 6;
   const remPrefixLen = prefixBytes.length - remOffset;
-
-  const midState = new Int32Array([
-    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
-    0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
-  ]);
+  const midState = new Int32Array([0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]);
   const m = new Int32Array(64);
   const blockBuf = new Int32Array(16);
 
@@ -632,7 +462,6 @@ async function solvePow(seed, rawZ) {
   const tailWordsBuf = new Int32Array(32);
   const workState = new Int32Array(8);
   const digitBuf = new Int32Array(12);
-
   const expected = z < 20 ? (1 << z) : 1048576;
   const maxAttempts = Math.min(LIMITS.MAX_POW_ATTEMPTS, Math.max(16384, expected * 16));
   const startedAt = Date.now();
@@ -642,31 +471,18 @@ async function solvePow(seed, rawZ) {
       if (Date.now() - startedAt > LIMITS.MAX_POW_MS) return -1;
       await yieldMicrotask();
     }
-
     let dLen = 0;
-    if (n === 0) {
-      digitBuf[0] = 48;
-      dLen = 1;
-    } else {
-      let tmp = n;
-      while (tmp > 0) {
-        digitBuf[dLen++] = 48 + (tmp % 10);
-        tmp = Math.floor(tmp / 10);
-      }
-    }
+    if (n === 0) { digitBuf[0] = 48; dLen = 1; }
+    else { let tmp = n; while (tmp > 0) { digitBuf[dLen++] = 48 + (tmp % 10); tmp = Math.floor(tmp / 10); } }
 
     const remLen = remPrefixLen + dLen;
     const totalLen = prefixBytes.length + dLen;
     const tailWords = (((remLen + 8) >> 6) + 1) << 4;
-
     tailWordsBuf.fill(0, 0, tailWords);
-    for (let i = 0; i < remPrefixLen; i++) {
-      tailWordsBuf[i >> 2] |= prefixBytes[remOffset + i] << (24 - ((i & 3) << 3));
-    }
+    for (let i = 0; i < remPrefixLen; i++) tailWordsBuf[i >> 2] |= prefixBytes[remOffset + i] << (24 - ((i & 3) << 3));
     for (let i = 0; i < dLen; i++) {
       const pos = remPrefixLen + i;
-      const b = digitBuf[dLen - 1 - i];
-      tailWordsBuf[pos >> 2] |= b << (24 - ((pos & 3) << 3));
+      tailWordsBuf[pos >> 2] |= digitBuf[dLen - 1 - i] << (24 - ((pos & 3) << 3));
     }
     tailWordsBuf[remLen >> 2] |= 0x80 << (24 - ((remLen & 3) << 3));
     tailWordsBuf[tailWords - 2] = Math.floor(totalLen / 0x20000000) | 0;
@@ -677,81 +493,42 @@ async function solvePow(seed, rawZ) {
     if (tailWords === 32) compressBlock(workState, tailWordsBuf, 16, m);
 
     const h0 = workState[0] >>> 0;
-    if (h0 !== 0) {
-      if (Math.clz32(h0) >= z) return n;
-    } else if (leadingZeroBits(workState) >= z) {
-      return n;
-    }
+    if (h0 !== 0) { if (Math.clz32(h0) >= z) return n; }
+    else if (leadingZeroBits(workState) >= z) return n;
   }
-
   return -1;
 }
 
-// ── Bilet / Oturum Yöneticisi ──
-
-function hasFreshTicket() {
-  return Boolean(state.ticket.cookie && Date.now() < state.ticket.expiresAt);
-}
+function hasFreshTicket() { return Boolean(state.ticket.cookie && Date.now() < state.ticket.expiresAt); }
 
 async function ensureTicket(opts) {
   opts = opts || {};
   const force = Boolean(opts.force);
   const failedGen = typeof opts.failedGeneration === 'number' ? opts.failedGeneration : -1;
-
   if (force && failedGen >= 0 && state.ticket.generation > failedGen && hasFreshTicket()) {
     return { cookie: state.ticket.cookie, generation: state.ticket.generation, ok: true };
   }
-
-  if (!force && hasFreshTicket()) {
-    return { cookie: state.ticket.cookie, generation: state.ticket.generation, ok: true };
-  }
-
-  if (state.ticket.inflight) {
-    return state.ticket.inflight;
-  }
-
-  if (force) {
-    state.ticket.cookie = '';
-    state.ticket.expiresAt = 0;
-  }
+  if (!force && hasFreshTicket()) return { cookie: state.ticket.cookie, generation: state.ticket.generation, ok: true };
+  if (state.ticket.inflight) return state.ticket.inflight;
+  if (force) { state.ticket.cookie = ''; state.ticket.expiresAt = 0; }
 
   const job = (async function () {
-    const ch = await httpRequest('/api/b', {
-      json: true,
-      noCoalesce: true,
-      referer: opts.referer,
-      budget: opts.budget
-    });
-    if (!ch.ok || !ch.json || typeof ch.json.s !== 'string' || !ch.json.s) {
-      return { cookie: '', generation: state.ticket.generation, ok: false, reason: 'ticket_challenge_failed' };
-    }
-
+    const ch = await httpRequest('/api/b', { json: true, noCoalesce: true, referer: opts.referer, budget: opts.budget });
+    if (!ch.ok || !ch.json || typeof ch.json.s !== 'string' || !ch.json.s) return { cookie: '', generation: state.ticket.generation, ok: false, reason: 'ticket_challenge_failed' };
     const seed = ch.json.s;
     const z = typeof ch.json.z === 'number' ? ch.json.z : parseInt(ch.json.z, 10);
     const nonce = await solvePow(seed, Number.isFinite(z) ? z : 12);
-    if (nonce < 0) {
-      return { cookie: '', generation: state.ticket.generation, ok: false, reason: 'ticket_pow_failed' };
-    }
+    if (nonce < 0) return { cookie: '', generation: state.ticket.generation, ok: false, reason: 'ticket_pow_failed' };
 
     const challengeCookie = mergeCookieString('', ch.cookieEntries);
     const post = await httpRequest('/api/b', {
-      method: 'POST',
-      json: true,
-      noCoalesce: true,
-      referer: opts.referer,
-      cookie: challengeCookie,
-      budget: opts.budget,
-      body: JSON.stringify({ s: seed, n: String(nonce) })
+      method: 'POST', json: true, noCoalesce: true, referer: opts.referer,
+      cookie: challengeCookie, budget: opts.budget, body: JSON.stringify({ s: seed, n: String(nonce) })
     });
-
-    if (!post.ok) {
-      return { cookie: '', generation: state.ticket.generation, ok: false, reason: 'ticket_post_failed' };
-    }
+    if (!post.ok) return { cookie: '', generation: state.ticket.generation, ok: false, reason: 'ticket_post_failed' };
 
     const merged = mergeCookieString(challengeCookie, post.cookieEntries);
-    if (!merged) {
-      return { cookie: '', generation: state.ticket.generation, ok: false, reason: 'ticket_cookie_missing' };
-    }
+    if (!merged) return { cookie: '', generation: state.ticket.generation, ok: false, reason: 'ticket_cookie_missing' };
 
     let minExp = Date.now() + LIMITS.TICKET_DEFAULT_TTL_MS;
     for (let i = 0; i < post.cookieEntries.length; i++) {
@@ -761,7 +538,6 @@ async function ensureTicket(opts) {
         if (safeExp < minExp) minExp = safeExp;
       }
     }
-
     state.ticket.cookie = merged;
     state.ticket.expiresAt = minExp;
     state.ticket.generation++;
@@ -769,14 +545,8 @@ async function ensureTicket(opts) {
   })();
 
   state.ticket.inflight = job;
-  try {
-    return await job;
-  } finally {
-    if (state.ticket.inflight === job) state.ticket.inflight = null;
-  }
+  try { return await job; } finally { if (state.ticket.inflight === job) state.ticket.inflight = null; }
 }
-
-// ── Hafif HTML Ayrıştırıcı ──
 
 function parseAttrs(attrText) {
   const attrs = {};
@@ -793,9 +563,7 @@ function parseAttrs(attrText) {
 function hasClass(classAttr, token) {
   if (!classAttr) return false;
   const list = String(classAttr).trim().split(/\s+/);
-  for (let i = 0; i < list.length; i++) {
-    if (list[i] === token) return true;
-  }
+  for (let i = 0; i < list.length; i++) if (list[i] === token) return true;
   return false;
 }
 
@@ -814,19 +582,13 @@ function extractInnerByClass(html, className) {
     const attrs = parseAttrs(m[2]);
     if (!hasClass(attrs['class'], className)) continue;
     if (/\/\s*$/.test(m[2])) return '';
-
     const start = openRe.lastIndex;
     const depthRe = new RegExp('<(\\/?)' + tag + '\\b[^>]*>', 'gi');
     depthRe.lastIndex = start;
-    let depth = 1;
-    let dm;
+    let depth = 1, dm;
     while ((dm = depthRe.exec(s))) {
-      if (dm[1] === '/') {
-        depth--;
-        if (depth === 0) return s.slice(start, dm.index);
-      } else if (!/\/\s*>$/.test(dm[0])) {
-        depth++;
-      }
+      if (dm[1] === '/') { depth--; if (depth === 0) return s.slice(start, dm.index); }
+      else if (!/\/\s*>$/.test(dm[0])) depth++;
     }
     return s.slice(start);
   }
@@ -836,8 +598,7 @@ function extractInnerByClass(html, className) {
 function pickBestSrcset(srcset) {
   if (!srcset) return '';
   const parts = String(srcset).split(',');
-  let bestUrl = '';
-  let bestW = -1;
+  let bestUrl = '', bestW = -1;
   for (let i = 0; i < parts.length; i++) {
     const p = parts[i].trim();
     if (!p) continue;
@@ -846,10 +607,7 @@ function pickBestSrcset(srcset) {
     if (!u || /^data:/i.test(u)) continue;
     const wm = /^(\d+)w$/i.exec(segs[1] || '');
     const w = wm ? parseInt(wm[1], 10) : 0;
-    if (w > bestW || !bestUrl) {
-      bestW = w;
-      bestUrl = u;
-    }
+    if (w > bestW || !bestUrl) { bestW = w; bestUrl = u; }
   }
   return bestUrl;
 }
@@ -859,13 +617,7 @@ function extractPosterFromHtml(fragment) {
   let m;
   while ((m = imgRe.exec(String(fragment || '')))) {
     const a = parseAttrs(m[1]);
-    const candidates = [
-      pickBestSrcset(a['data-srcset'] || a['srcset']),
-      a['data-src'],
-      a['data-original'],
-      a['data-lazy-src'],
-      a['src']
-    ];
+    const candidates = [pickBestSrcset(a['data-srcset'] || a['srcset']), a['data-src'], a['data-original'], a['data-lazy-src'], a['src']];
     for (let i = 0; i < candidates.length; i++) {
       const c = String(candidates[i] || '').trim();
       if (!c || /^data:/i.test(c)) continue;
@@ -878,20 +630,15 @@ function extractPosterFromHtml(fragment) {
 function extractFirstImgAlt(fragment) {
   const m = /<img\b([^>]*)>/i.exec(String(fragment || ''));
   if (!m) return '';
-  const a = parseAttrs(m[1]);
-  return String(a.alt || '').trim();
+  return String(parseAttrs(m[1]).alt || '').trim();
 }
 
-// ── Hızlı Veri Çıkarıcılar (Yeni /diziler Formu + Yedek Linkler) ──
-
 function readSelectOptions(html, selectName, excludeMap) {
-  const out = [];
-  const seen = {};
+  const out = [], seen = {};
   const escaped = String(selectName || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const selRe = new RegExp('<select\\b[^>]*\\bname\\s*=\\s*["\']' + escaped + '["\'][^>]*>([\\s\\S]*?)<\\/select>', 'i');
   const m = selRe.exec(String(html || ''));
   if (!m) return out;
-
   const optRe = /<option\b([^>]*)>([\s\S]*?)<\/option>/gi;
   let om;
   while ((om = optRe.exec(m[1]))) {
@@ -908,46 +655,31 @@ function readSelectOptions(html, selectName, excludeMap) {
 }
 
 function readPlatforms(html) {
-  const map = {};
-  const out = [];
+  const map = {}, out = [];
   const re = /<a\b[^>]*\bhref\s*=\s*["'](?:https?:\/\/[^"'\/]+)?(?:\/tr)?\/p\/([a-z0-9-]+)\/?(?:\?[^"']*)?["'][^>]*>([\s\S]*?)<\/a>/gi;
   let m;
-
   while ((m = re.exec(String(html || '')))) {
     const slug = m[1].toLowerCase();
     const txt = plain(m[2]);
     if (!txt) continue;
-
-    let label = txt;
-    let count = 0;
+    let label = txt, count = 0;
     const cm = /^(.*?)\s+([\d.,]+)$/.exec(txt);
-    if (cm) {
-      label = cm[1].trim();
-      count = parseInt(cm[2].replace(/[.,]/g, ''), 10) || 0;
-    }
+    if (cm) { label = cm[1].trim(); count = parseInt(cm[2].replace(/[.,]/g, ''), 10) || 0; }
     if (!label) continue;
-
     if (!hasOwn.call(map, slug)) {
       const item = { value: slug, label: label };
       if (count > 0) item.count = count;
-      map[slug] = item;
-      out.push(item);
-    } else if (count > 0 && !map[slug].count) {
-      map[slug].count = count;
-      map[slug].label = label;
-    }
+      map[slug] = item; out.push(item);
+    } else if (count > 0 && !map[slug].count) { map[slug].count = count; map[slug].label = label; }
   }
-
   out.sort(function (a, b) { return (b.count || 0) - (a.count || 0); });
   return out;
 }
 
 function readGenres(html) {
-  const seen = {};
-  const out = [];
+  const seen = {}, out = [];
   const re = /<a\b[^>]*\bhref\s*=\s*["'](?:https?:\/\/[^"'\/]+)?(?:\/tr)?\/kategori\/([a-z0-9-]+)\/?(?:\?[^"']*)?["'][^>]*>([\s\S]*?)<\/a>/gi;
   let m;
-
   while ((m = re.exec(String(html || '')))) {
     const slug = m[1].toLowerCase();
     if (slug === 'dublajli' || hasOwn.call(seen, slug)) continue;
@@ -959,59 +691,39 @@ function readGenres(html) {
   return out;
 }
 
-function slugToTitle(slug) {
-  return String(slug || '').replace(/[-_]+/g, ' ').trim();
-}
+function slugToTitle(slug) { return String(slug || '').replace(/[-_]+/g, ' ').trim(); }
 
 function readCards(html, opts) {
+  if (isWrongLanguageOrEmptyHtml(html)) return [];
   const region = extractMainRegion(html);
   let items = parseCardsFromRegion(region, opts);
-  if (!items.length && region !== html) {
-    items = parseCardsFromRegion(html, opts);
-  }
+  if (!items.length && region !== html) items = parseCardsFromRegion(html, opts);
   return items;
 }
 
 function parseCardsFromRegion(html, opts) {
-  const out = [];
-  const seen = {};
+  const out = [], seen = {};
   const forceDubbed = Boolean(opts && opts.forceDubbed);
   const re = /<a\b([^>]*\bhref\s*=\s*["'](?:https?:\/\/[^"'\/]+)?(?:\/tr)?\/dizi\/([^"'\/?#]+)\/?(?:\?[^"']*)?["'][^>]*)>([\s\S]*?)<\/a>/gi;
   let m;
-
   while ((m = re.exec(String(html || '')))) {
-    const attrText = m[1];
-    const slug = m[2];
-    const inner = m[3];
+    const attrText = m[1], slug = m[2], inner = m[3];
     if (hasOwn.call(seen, slug)) continue;
-
     const attrs = parseAttrs(attrText);
-    const isCard = hasClass(attrs['class'], 'kart') ||
-      inner.indexOf('class="ad"') >= 0 ||
-      inner.indexOf('<img') >= 0;
+    const isCard = hasClass(attrs['class'], 'kart') || inner.indexOf('class="ad"') >= 0 || inner.indexOf('<img') >= 0;
     if (!isCard) continue;
-
     seen[slug] = true;
 
     const adHtml = extractInnerByClass(inner, 'ad');
     const headingM = /<h[2-4][^>]*>([\s\S]*?)<\/h[2-4]>/i.exec(inner);
-    const title = plain(adHtml) ||
-      (headingM ? plain(headingM[1]) : '') ||
-      extractFirstImgAlt(inner) ||
-      String(attrs.title || attrs['aria-label'] || '').trim() ||
-      slugToTitle(slug);
-
+    const title = plain(adHtml) || (headingM ? plain(headingM[1]) : '') || extractFirstImgAlt(inner) || String(attrs.title || attrs['aria-label'] || '').trim() || slugToTitle(slug);
     const poster = extractPosterFromHtml(inner);
-
     const epsHtml = extractInnerByClass(inner, 'eps');
     let epsM = /(\d+)/.exec(plain(epsHtml));
     if (!epsM) epsM = /(\d+)\s*b[öo]l[üu]m/i.exec(plain(inner));
 
     const rozetTxt = plain(extractInnerByClass(inner, 'rozet') || extractInnerByClass(inner, 'badge'));
-    const isDubbed = forceDubbed ||
-      /dublaj|dubbing|\btr\s*dub/i.test(rozetTxt) ||
-      /dublaj|dubbing|\btr\s*dub/i.test(title) ||
-      /(?:^|-)dublaj(?:li)?(?:$|-)/i.test(slug);
+    const isDubbed = forceDubbed || /dublaj|dubbing|\btr\s*dub/i.test(rozetTxt) || /dublaj|dubbing|\btr\s*dub/i.test(title) || /(?:^|-)dublaj(?:li)?(?:$|-)/i.test(slug);
 
     const alt2Html = extractInnerByClass(inner, 'z-alt2');
     let platform = '';
@@ -1035,17 +747,14 @@ function parseCardsFromRegion(html, opts) {
       platform: platform
     });
   }
-
   return out;
 }
 
 function detectHasMore(html, currentPage, rawItemCount) {
   if (!rawItemCount) return false;
   const s = String(html || '');
-
   if (/<link\b[^>]*\brel\s*=\s*["']?next["']?[^>]*>/i.test(s)) return true;
   if (/<a\b[^>]*\brel\s*=\s*["']?next["']?[^>]*>/i.test(s)) return true;
-
   const nextPage = currentPage + 1;
   let maxPageFound = 0;
   const re = /[?&]page=(\d+)\b/gi;
@@ -1055,7 +764,6 @@ function detectHasMore(html, currentPage, rawItemCount) {
     if (pNum === nextPage) return true;
     if (pNum > maxPageFound) maxPageFound = pNum;
   }
-
   return maxPageFound > currentPage;
 }
 
@@ -1064,8 +772,6 @@ function one(values, key) {
   if (Array.isArray(v)) v = v[0];
   return v ? String(v).trim() : '';
 }
-
-// ── Dizi Detay ve Bölüm Çıkarma ──
 
 function parseTvJsonLd(html) {
   const re = /<script\b[^>]*type\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
@@ -1086,8 +792,7 @@ function parseTvJsonLd(html) {
 function parseWatchMetadata(html) {
   const s = String(html || '');
   const idM = /\bdata-id\s*=\s*["'](\d+)["']/i.exec(s);
-  const sonM = /\bdata-son\s*=\s*["'](\d+)["']/i.exec(s) ||
-    /\bdata-bn\s*=\s*["'][^"']*\/\s*(\d+)\s*b[öo]l[üu]m["']/i.exec(s);
+  const sonM = /\bdata-son\s*=\s*["'](\d+)["']/i.exec(s) || /\bdata-bn\s*=\s*["'][^"']*\/\s*(\d+)\s*b[öo]l[üu]m["']/i.exec(s);
   const baslikM = /\bdata-baslik\s*=\s*["']([^"']+)["']/i.exec(s);
   const km = /\/k\/(\d+)-\d+\.webp/i.exec(s);
   return {
@@ -1099,18 +804,14 @@ function parseWatchMetadata(html) {
 
 function cleanEpisodeTitle(rawText, epNum) {
   const txt = plain(rawText);
-  if (!txt) return 'Bölüm ' + epNum;
-  if (/^\d+$/.test(txt)) return 'Bölüm ' + epNum;
-  if (/^(?:b[öo]l[üu]m\s*\d+|\d+\s*\.?\s*b[öo]l[üu]m)$/i.test(txt)) return 'Bölüm ' + epNum;
+  if (!txt || /^\d+$/.test(txt) || /^(?:b[öo]l[üu]m\s*\d+|\d+\s*\.?\s*b[öo]l[üu]m)$/i.test(txt)) return 'Bölüm ' + epNum;
   return txt;
 }
 
 function extractRealEpisodesFromWatch(html, slug) {
   const s = String(html || '');
   const listScope = extractInnerByClass(s, 'bolumler') || s;
-  const byNum = {};
-  const episodes = [];
-
+  const byNum = {}, episodes = [];
   function registerEpisode(num, titleText, epId, published) {
     if (!Number.isFinite(num) || num < 1 || hasOwn.call(byNum, num)) return;
     const item = { number: num, title: cleanEpisodeTitle(titleText, num) };
@@ -1119,57 +820,32 @@ function extractRealEpisodesFromWatch(html, slug) {
     byNum[num] = item;
     episodes.push(item);
   }
-
   const elemRe = /<(a|button)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
   let m;
   const escapedSlug = slug.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const slugLinkRe = new RegExp('/izle/' + escapedSlug + '(?:\\?[^"\']*\\be=(\\d+))?$', 'i');
-
   while ((m = elemRe.exec(listScope))) {
     const attrs = parseAttrs(m[2]);
     let num = 0;
-
-    if (attrs['data-n'] && /^\d+$/.test(attrs['data-n'])) {
-      num = parseInt(attrs['data-n'], 10);
-    } else if (attrs.href) {
+    if (attrs['data-n'] && /^\d+$/.test(attrs['data-n'])) num = parseInt(attrs['data-n'], 10);
+    else if (attrs.href) {
       const em = /[?&]e=(\d+)\b/i.exec(attrs.href) || /\/episode-(\d+)(?:\?|$)/i.exec(attrs.href);
-      if (em) {
-        num = parseInt(em[1], 10);
-      } else if (slugLinkRe.test(attrs.href) && attrs.href.indexOf('e=') < 0 && hasClass(attrs['class'], 'aktif')) {
-        num = 1;
-      }
+      if (em) num = parseInt(em[1], 10);
+      else if (slugLinkRe.test(attrs.href) && attrs.href.indexOf('e=') < 0 && hasClass(attrs['class'], 'aktif')) num = 1;
     }
-
-    if (num >= 1) {
-      const label = attrs.title || attrs['aria-label'] || m[3];
-      const epId = attrs['data-ep-id'] || attrs['data-episode-id'] || '';
-      const pub = attrs['data-date'] || attrs['data-published'] || '';
-      registerEpisode(num, label, epId, pub);
-    }
+    if (num >= 1) registerEpisode(num, attrs.title || attrs['aria-label'] || m[3], attrs['data-ep-id'] || attrs['data-episode-id'] || '', attrs['data-date'] || attrs['data-published'] || '');
   }
-
   episodes.sort(function (a, b) { return a.number - b.number; });
   return episodes;
 }
 
-// ── Akış Türü, DRM, Master Playlist ve Altyazı Yardımcıları ──
-
 function isUnsupportedOrDrmStream(playData, streamUrl) {
   if (!playData || typeof playData !== 'object') return 'invalid_payload';
-
-  if (playData.coz && playData.coz !== 0 && playData.coz !== '0' && playData.coz !== false) {
-    return 'encrypted_coz';
-  }
-  if (playData.drm || playData.licenseUrl || playData.widevine || playData.fairplay) {
-    return 'drm_unsupported';
-  }
+  if (playData.coz && playData.coz !== 0 && playData.coz !== '0' && playData.coz !== false) return 'encrypted_coz';
+  if (playData.drm || playData.licenseUrl || playData.widevine || playData.fairplay) return 'drm_unsupported';
   const tur = String(playData.tur || '').toLowerCase().trim();
-  if (tur === 'dash' || tur === 'mpd' || tur === 'drm') {
-    return 'unsupported_format';
-  }
-  if (/\.mpd(\?|$)/i.test(streamUrl)) {
-    return 'unsupported_dash';
-  }
+  if (tur === 'dash' || tur === 'mpd' || tur === 'drm') return 'unsupported_format';
+  if (/\.mpd(\?|$)/i.test(streamUrl)) return 'unsupported_dash';
   return '';
 }
 
@@ -1177,7 +853,6 @@ function detectStreamType(tur, streamUrl) {
   const t = String(tur || '').toLowerCase().trim();
   if (t === 'mp4' || t === 'video/mp4') return 'mp4';
   if (t === 'hls' || t === 'm3u8' || t === 'application/vnd.apple.mpegurl') return 'hls';
-
   const u = String(streamUrl || '');
   if (/\.m3u8(\?|$)/i.test(u) || /[?&](?:format|type)=m3u8\b/i.test(u) || /\/hls\//i.test(u)) return 'hls';
   if (/\.mp4(\?|$)/i.test(u) || /[?&]mime_type=video[_/]mp4\b/i.test(u) || /[?&](?:format|type)=mp4\b/i.test(u)) return 'mp4';
@@ -1191,188 +866,120 @@ function extractQualityFromUrl(u) {
 
 function normalizeSubtitleLang(rawLang, rawLabel) {
   const combined = (String(rawLang || '') + ' ' + String(rawLabel || '')).trim().toLowerCase();
-  if (/(?:^|[\s_-])(tr|tur|turkish|türkçe|turkce)(?:$|[\s_-])/i.test(combined) || /^tr[-_]/i.test(String(rawLang || ''))) {
-    return 'tur';
-  }
-  if (/(?:^|[\s_-])(en|eng|english|ingilizce)(?:$|[\s_-])/i.test(combined) || /^en[-_]/i.test(String(rawLang || ''))) {
-    return 'eng';
-  }
-  const primary = String(rawLang || '').trim().toLowerCase().split(/[-_]/)[0];
-  return primary || 'tur';
+  if (/(?:^|[\s_-])(tr|tur|turkish|türkçe|turkce)(?:$|[\s_-])/i.test(combined) || /^tr[-_]/i.test(String(rawLang || ''))) return 'tur';
+  if (/(?:^|[\s_-])(en|eng|english|ingilizce)(?:$|[\s_-])/i.test(combined) || /^en[-_]/i.test(String(rawLang || ''))) return 'eng';
+  return String(rawLang || '').trim().toLowerCase().split(/[-_]/)[0] || 'tur';
 }
 
 function pickSubtitles(list, baseUrl) {
   if (!Array.isArray(list) || !list.length) return [];
-  const seenUrl = {};
-  const normalized = [];
-
+  const seenUrl = {}, normalized = [];
   for (let i = 0; i < list.length; i++) {
     const x = list[i];
     if (!x) continue;
-    const rawUrl = x.src || x.url;
-    const u = abs(rawUrl, baseUrl);
+    const u = abs(x.src || x.url, baseUrl);
     if (!u || !/^https?:\/\//i.test(u) || hasOwn.call(seenUrl, u)) continue;
     seenUrl[u] = true;
-    const lang = normalizeSubtitleLang(x.dil || x.lang || x.language, x.label || x.ad);
-    normalized.push({ url: u, lang: lang });
+    normalized.push({ url: u, lang: normalizeSubtitleLang(x.dil || x.lang || x.language, x.label || x.ad) });
   }
-
   normalized.sort(function (a, b) {
     const score = function (l) { return l === 'tur' ? 0 : (l === 'eng' ? 1 : 2); };
     return score(a.lang) - score(b.lang);
   });
-
-  const seenLang = {};
-  const out = [];
+  const seenLang = {}, out = [];
   for (let i = 0; i < normalized.length; i++) {
-    const item = normalized[i];
-    if (hasOwn.call(seenLang, item.lang)) continue;
-    seenLang[item.lang] = true;
-    out.push(item);
+    if (hasOwn.call(seenLang, normalized[i].lang)) continue;
+    seenLang[normalized[i].lang] = true;
+    out.push(normalized[i]);
   }
   return out;
 }
 
 function buildPlayHeaders(streamUrl, cookie) {
   const headers = { 'Referer': root() + '/' };
-  if (cookie && isTrustedDomain(getHostname(streamUrl))) {
-    headers['Cookie'] = cookie;
-  }
+  if (cookie && isTrustedDomain(getHostname(streamUrl))) headers['Cookie'] = cookie;
   return headers;
 }
 
 function parseHlsMasterPlaylist(playlistText, masterUrl) {
   const text = String(playlistText || '');
   if (text.indexOf('#EXTM3U') < 0) return { drm: false, variants: [] };
-
   if (/#EXT-X-KEY:[^\n]*(?:METHOD=SAMPLE-AES|urn:uuid:|com\.widevine|com\.apple\.streamingkeydelivery|com\.microsoft\.playready)/i.test(text)) {
     return { drm: true, variants: [] };
   }
-
-  if (text.indexOf('#EXT-X-STREAM-INF:') < 0) {
-    return { drm: false, variants: [] };
-  }
-
-  const lines = text.split(/\r?\n/);
-  const variants = [];
-  const seenUrl = {};
-
+  if (text.indexOf('#EXT-X-STREAM-INF:') < 0) return { drm: false, variants: [] };
+  const lines = text.split(/\r?\n/), variants = [], seenUrl = {};
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].trim();
     if (line.indexOf('#EXT-X-STREAM-INF:') !== 0) continue;
-
     const info = line.slice('#EXT-X-STREAM-INF:'.length);
     let uri = '';
     for (let j = i + 1; j < lines.length; j++) {
       const next = lines[j].trim();
-      if (!next) continue;
-      if (next.charAt(0) === '#') continue;
-      uri = next;
-      i = j;
-      break;
+      if (!next || next.charAt(0) === '#') continue;
+      uri = next; i = j; break;
     }
     if (!uri) continue;
-
     const fullUrl = abs(uri, masterUrl);
     if (!/^https?:\/\//i.test(fullUrl) || hasOwn.call(seenUrl, fullUrl)) continue;
     seenUrl[fullUrl] = true;
-
     const resM = /RESOLUTION=\d+x(\d+)/i.exec(info);
     const bwM = /BANDWIDTH=(\d+)/i.exec(info);
     const height = resM ? parseInt(resM[1], 10) : 0;
     const bandwidth = bwM ? parseInt(bwM[1], 10) : 0;
     const label = height ? (height + 'p') : (bandwidth ? (Math.round(bandwidth / 1000) + 'k') : '');
-
-    variants.push({
-      url: fullUrl,
-      quality: label,
-      height: height,
-      bandwidth: bandwidth
-    });
+    variants.push({ url: fullUrl, quality: label, height: height, bandwidth: bandwidth });
   }
-
-  variants.sort(function (a, b) {
-    if (b.height !== a.height) return b.height - a.height;
-    return b.bandwidth - a.bandwidth;
-  });
-
-  const dedup = [];
-  const seenQ = {};
+  variants.sort(function (a, b) { return (b.height - a.height) || (b.bandwidth - a.bandwidth); });
+  const dedup = [], seenQ = {};
   for (let i = 0; i < variants.length; i++) {
     const v = variants[i];
-    if (v.quality) {
-      if (hasOwn.call(seenQ, v.quality)) continue;
-      seenQ[v.quality] = true;
-    }
+    if (v.quality) { if (hasOwn.call(seenQ, v.quality)) continue; seenQ[v.quality] = true; }
     dedup.push(v);
   }
-
   return { drm: false, variants: dedup };
 }
 
 async function resolveSeriesId(slug, budget) {
   const cached = state.caches.seriesId.get(slug);
   if (cached) return cached;
-
-  if (state.inflightIds.has(slug)) {
-    return state.inflightIds.get(slug);
-  }
-
+  if (state.inflightIds.has(slug)) return state.inflightIds.get(slug);
   const job = (async function () {
     const w = await httpRequest('/izle/' + encodeURIComponent(slug), { budget: budget });
     if (w.ok && w.text) {
       const meta = parseWatchMetadata(w.text);
-      if (meta.numId) {
-        state.caches.seriesId.set(slug, meta.numId, LIMITS.SERIES_ID_TTL_MS);
-        return meta.numId;
-      }
+      if (meta.numId) { state.caches.seriesId.set(slug, meta.numId, LIMITS.SERIES_ID_TTL_MS); return meta.numId; }
     }
     if (!budget || budget.canSpend(1)) {
       const d = await httpRequest('/dizi/' + encodeURIComponent(slug), { budget: budget });
       if (d.ok && d.text) {
         const km = /\/k\/(\d+)-\d+\.webp/i.exec(d.text);
-        if (km) {
-          state.caches.seriesId.set(slug, km[1], LIMITS.SERIES_ID_TTL_MS);
-          return km[1];
-        }
+        if (km) { state.caches.seriesId.set(slug, km[1], LIMITS.SERIES_ID_TTL_MS); return km[1]; }
       }
     }
     return '';
   })();
-
   state.inflightIds.set(slug, job);
-  try {
-    return await job;
-  } finally {
-    state.inflightIds.delete(slug);
-  }
+  try { return await job; } finally { state.inflightIds.delete(slug); }
 }
-
-// ── Dışa Aktarılan Eklenti Fonksiyonları ──
 
 async function getFilters() {
   const cached = state.caches.filters.get('tr');
   if (cached) return cached;
 
-  let platforms = [];
-  let genres = [];
-  let liveLoaded = false;
-
+  let platforms = [], genres = [], liveLoaded = false;
   try {
-    // 1) Yeni /diziler formundan 36 platform + 80 tür oku
     const dRes = await httpRequest('/diziler');
-    if (dRes && dRes.ok && dRes.text) {
+    if (dRes && dRes.ok && dRes.text && !isWrongLanguageOrEmptyHtml(dRes.text)) {
       platforms = readSelectOptions(dRes.text, 'provider');
       genres = readSelectOptions(dRes.text, 'genre', { dublajli: true });
       if (!platforms.length) platforms = readPlatforms(dRes.text);
       if (!genres.length) genres = readGenres(dRes.text);
       if (platforms.length && genres.length) liveLoaded = true;
     }
-
-    // 2) Eksik kalan varsa /platformlar yedeğinden tamamla
     if (!platforms.length || !genres.length) {
       const pRes = await httpRequest('/platformlar');
-      if (pRes && pRes.ok && pRes.text) {
+      if (pRes && pRes.ok && pRes.text && !isWrongLanguageOrEmptyHtml(pRes.text)) {
         if (!platforms.length) platforms = readPlatforms(pRes.text);
         if (!genres.length) genres = readGenres(pRes.text);
         if (platforms.length) liveLoaded = true;
@@ -1408,9 +1015,7 @@ async function getFilters() {
     partial: !liveLoaded
   };
 
-  if (liveLoaded) {
-    state.caches.filters.set('tr', result, LIMITS.FILTERS_TTL_MS);
-  }
+  if (liveLoaded) state.caches.filters.set('tr', result, LIMITS.FILTERS_TTL_MS);
   return result;
 }
 
@@ -1433,9 +1038,7 @@ async function getCatalog(query, page) {
   page = Math.max(1, parseInt(page, 10) || 1);
 
   const hasCombo = Boolean((platform && genre) || (audio === 'dublaj' && (platform || genre)));
-  let fullPath = '';
-  let fallbackPath = '';
-  let serverDubFiltered = false;
+  let fullPath = '', fallbackPath = '', serverDubFiltered = false;
   const notes = [];
 
   if (hasCombo) {
@@ -1491,43 +1094,25 @@ async function getCatalog(query, page) {
   }
 
   if (!res.ok) {
-    return {
-      items: [],
-      hasMore: false,
-      total: -1,
-      debug: formatDebug(res.meta, res.errorMessage || res.errorType || 'hata')
-    };
+    return { items: [], hasMore: false, total: -1, debug: formatDebug(res.meta, res.errorMessage || res.errorType || 'hata') };
   }
 
   const hasMore = detectHasMore(res.text, page, rawItems.length);
-
   let items = rawItems;
-  if (audio === 'dublaj' && !serverDubFiltered) {
-    items = rawItems.filter(function (x) { return x.badge === 'Dublajlı'; });
-  } else if (audio === 'orijinal') {
-    items = rawItems.filter(function (x) { return x.badge !== 'Dublajlı'; });
-  }
+  if (audio === 'dublaj' && !serverDubFiltered) items = rawItems.filter(function (x) { return x.badge === 'Dublajlı'; });
+  else if (audio === 'orijinal') items = rawItems.filter(function (x) { return x.badge !== 'Dublajlı'; });
 
   notes.push('dizi ' + items.length + (items.length !== rawItems.length ? '/' + rawItems.length : ''));
   if (!rawItems.length) notes.push(emptyPageDiag(res));
 
-  const output = {
-    items: items,
-    hasMore: hasMore,
-    total: -1,
-    debug: formatDebug(res.meta, notes.join(' · '))
-  };
-
-  if (rawItems.length > 0) {
-    state.caches.catalog.set(cacheKey, output, LIMITS.CATALOG_TTL_MS);
-  }
+  const output = { items: items, hasMore: hasMore, total: -1, debug: formatDebug(res.meta, notes.join(' · ')) };
+  if (rawItems.length > 0) state.caches.catalog.set(cacheKey, output, LIMITS.CATALOG_TTL_MS);
   return output;
 }
 
 async function getEpisodes(id) {
   const slug = String(id || '').trim();
   if (!slug) return { episodes: [], debug: 'kimlik_eksik' };
-
   const cached = state.caches.episodes.get(slug);
   if (cached) return cached;
 
@@ -1535,54 +1120,36 @@ async function getEpisodes(id) {
     httpRequest('/dizi/' + encodeURIComponent(slug)),
     httpRequest('/izle/' + encodeURIComponent(slug))
   ]);
-
-  const detailRes = results[0];
-  const watchRes = results[1];
-
+  const detailRes = results[0], watchRes = results[1];
   if (!detailRes.ok && !watchRes.ok) {
-    return {
-      episodes: [],
-      debug: formatDebug(detailRes.meta, detailRes.errorMessage || detailRes.errorType || 'sayfa_alinamadi')
-    };
+    return { episodes: [], debug: formatDebug(detailRes.meta, detailRes.errorMessage || detailRes.errorType || 'sayfa_alinamadi') };
   }
 
   const ld = (detailRes.ok && detailRes.text) ? (parseTvJsonLd(detailRes.text) || {}) : {};
   const watchMeta = (watchRes.ok && watchRes.text) ? parseWatchMetadata(watchRes.text) : { numId: '', count: 0, title: '' };
-
-  if (watchMeta.numId) {
-    state.caches.seriesId.set(slug, watchMeta.numId, LIMITS.SERIES_ID_TTL_MS);
-  } else if (detailRes.ok && detailRes.text) {
+  if (watchMeta.numId) state.caches.seriesId.set(slug, watchMeta.numId, LIMITS.SERIES_ID_TTL_MS);
+  else if (detailRes.ok && detailRes.text) {
     const km = /\/k\/(\d+)-\d+\.webp/i.exec(detailRes.text);
     if (km) state.caches.seriesId.set(slug, km[1], LIMITS.SERIES_ID_TTL_MS);
   }
 
   const h1M = detailRes.text ? /<h1[^>]*>([\s\S]*?)<\/h1>/i.exec(detailRes.text) : null;
-  const title = (ld.name ? decode(String(ld.name)) : '') ||
-    (h1M ? plain(h1M[1]) : '') ||
-    watchMeta.title ||
-    slugToTitle(slug);
+  const title = (ld.name ? decode(String(ld.name)) : '') || (h1M ? plain(h1M[1]) : '') || watchMeta.title || slugToTitle(slug);
   const desc = ld.description ? decode(String(ld.description)) : '';
 
-  let platform = (ld.productionCompany && ld.productionCompany.name)
-    ? decode(String(ld.productionCompany.name)) : '';
+  let platform = (ld.productionCompany && ld.productionCompany.name) ? decode(String(ld.productionCompany.name)) : '';
   if (!platform && detailRes.text) {
     const sm = /<a[^>]*href="\/p\/[a-z0-9-]+"[^>]*>([\s\S]*?)<\/a>/i.exec(extractMainRegion(detailRes.text));
     if (sm) platform = plain(sm[1]);
   }
 
   let poster = null;
-  if (Array.isArray(ld.image) && ld.image.length) {
-    poster = abs(ld.image[ld.image.length - 1]);
-  } else if (typeof ld.image === 'string' && ld.image) {
-    poster = abs(ld.image);
-  } else if (detailRes.text) {
-    poster = extractPosterFromHtml(extractMainRegion(detailRes.text));
-  }
+  if (Array.isArray(ld.image) && ld.image.length) poster = abs(ld.image[ld.image.length - 1]);
+  else if (typeof ld.image === 'string' && ld.image) poster = abs(ld.image);
+  else if (detailRes.text) poster = extractPosterFromHtml(extractMainRegion(detailRes.text));
 
   let episodes = (watchRes.ok && watchRes.text) ? extractRealEpisodesFromWatch(watchRes.text, slug) : [];
-  if (!episodes.length && detailRes.ok && detailRes.text) {
-    episodes = extractRealEpisodesFromWatch(detailRes.text, slug);
-  }
+  if (!episodes.length && detailRes.ok && detailRes.text) episodes = extractRealEpisodesFromWatch(detailRes.text, slug);
   let sourceTag = 'gercek';
 
   if (!episodes.length) {
@@ -1592,24 +1159,12 @@ async function getEpisodes(id) {
       if (em) count = parseInt(em[1], 10) || 0;
     }
     sourceTag = 'fallback';
-    for (let n = 1; n <= count; n++) {
-      episodes.push({ number: n, title: 'Bölüm ' + n });
-    }
+    for (let n = 1; n <= count; n++) episodes.push({ number: n, title: 'Bölüm ' + n });
   }
 
   const refMeta = detailRes.ok ? detailRes.meta : watchRes.meta;
-  const output = {
-    title: title,
-    poster: poster,
-    description: desc,
-    platform: platform,
-    episodes: episodes,
-    debug: formatDebug(refMeta, 'bölüm ' + episodes.length + ' (' + sourceTag + ')')
-  };
-
-  if (episodes.length > 0) {
-    state.caches.episodes.set(slug, output, LIMITS.EPISODES_TTL_MS);
-  }
+  const output = { title: title, poster: poster, description: desc, platform: platform, episodes: episodes, debug: formatDebug(refMeta, 'bölüm ' + episodes.length + ' (' + sourceTag + ')') };
+  if (episodes.length > 0) state.caches.episodes.set(slug, output, LIMITS.EPISODES_TTL_MS);
   return output;
 }
 
@@ -1617,122 +1172,58 @@ async function getPlay(id, episode) {
   const slug = String(id || '').trim();
   const epNum = parseInt(episode, 10);
   state.lastPlayReason = '';
-
-  if (!slug || !(epNum >= 1)) {
-    state.lastPlayReason = 'invalid_args';
-    return [];
-  }
+  if (!slug || !(epNum >= 1)) { state.lastPlayReason = 'invalid_args'; return []; }
 
   const budget = createBudget(LIMITS.MAX_REQUESTS_PER_CALL);
   const ref = root() + '/izle/' + encodeURIComponent(slug);
-
   const numId = await resolveSeriesId(slug, budget);
-  if (!numId) {
-    state.lastPlayReason = 'id_missing';
-    return [];
-  }
+  if (!numId) { state.lastPlayReason = 'id_missing'; return []; }
 
   let ticket = await ensureTicket({ force: false, referer: ref, budget: budget });
-  if (!ticket.ok && !budget.canSpend(1)) {
-    state.lastPlayReason = ticket.reason || 'ticket_failed';
-    return [];
-  }
+  if (!ticket.ok && !budget.canSpend(1)) { state.lastPlayReason = ticket.reason || 'ticket_failed'; return []; }
 
-  let playData = null;
-  let ticketRetries = 0;
-  let definiteErrors = 0;
-  let lastReason = 'unknown';
-
+  let playData = null, ticketRetries = 0, definiteErrors = 0, lastReason = 'unknown';
   for (let attempt = 0; attempt < 4 && budget.canSpend(1); attempt++) {
     const usedGen = ticket.generation;
     const res = await httpRequest('/api/play/' + encodeURIComponent(numId) + '/' + encodeURIComponent(epNum), {
-      json: true,
-      noCoalesce: true,
-      cookie: ticket.cookie,
-      referer: ref,
-      budget: budget
+      json: true, noCoalesce: true, cookie: ticket.cookie, referer: ref, budget: budget
     });
-
     if (res.status === 412) {
       lastReason = 'ticket_expired';
       if (ticketRetries < 1 && budget.canSpend(3)) {
         ticketRetries++;
-        ticket = await ensureTicket({
-          force: true,
-          failedGeneration: usedGen,
-          referer: ref,
-          budget: budget
-        });
-        if (!ticket.ok) {
-          lastReason = ticket.reason || 'ticket_refresh_failed';
-          break;
-        }
+        ticket = await ensureTicket({ force: true, failedGeneration: usedGen, referer: ref, budget: budget });
+        if (!ticket.ok) { lastReason = ticket.reason || 'ticket_refresh_failed'; break; }
         continue;
       }
       break;
     }
-
-    if (res.status === 409) {
-      lastReason = 'unplayable_409';
-      break;
-    }
-
-    if (res.status === 404) {
-      lastReason = 'not_found';
-      break;
-    }
-
+    if (res.status === 409) { lastReason = 'unplayable_409'; break; }
+    if (res.status === 404) { lastReason = 'not_found'; break; }
     if (res.errorType === 'network_error' || res.errorType === 'read_error') {
       lastReason = res.errorType;
       await sleep(Math.min(4000, 400 * (1 << attempt)));
       continue;
     }
-
     const j = res.json;
     if (!j || typeof j !== 'object') {
       lastReason = res.errorType || 'invalid_json';
-      if (res.status >= 500) {
-        await sleep(Math.min(4000, 500 * (1 << attempt)));
-        continue;
-      }
+      if (res.status >= 500) { await sleep(Math.min(4000, 500 * (1 << attempt))); continue; }
       break;
     }
-
-    if (j.durum === 'hazir' && j.url) {
-      playData = j;
-      lastReason = 'ok';
-      break;
-    }
-
-    if (j.durum === 'yok') {
-      lastReason = String(j.neden || 'unavailable');
-      break;
-    }
-
+    if (j.durum === 'hazir' && j.url) { playData = j; lastReason = 'ok'; break; }
+    if (j.durum === 'yok') { lastReason = String(j.neden || 'unavailable'); break; }
     lastReason = String(j.neden || j.durum || 'preparing');
     if (j.kesin && ++definiteErrors >= 2) break;
-
     const serverWaitMs = (Number(j.bekle) > 0 ? Math.min(5, Number(j.bekle)) : 1) * 1000;
-    const backoffMs = Math.min(5000, Math.max(serverWaitMs, 500 * (1 << attempt)));
-    await sleep(backoffMs);
+    await sleep(Math.min(5000, Math.max(serverWaitMs, 500 * (1 << attempt))));
   }
 
-  if (!playData || !playData.url) {
-    state.lastPlayReason = lastReason;
-    return [];
-  }
-
+  if (!playData || !playData.url) { state.lastPlayReason = lastReason; return []; }
   const streamUrl = abs(playData.url, root() + '/');
-  if (!/^https?:\/\//i.test(streamUrl)) {
-    state.lastPlayReason = 'invalid_stream_url';
-    return [];
-  }
-
+  if (!/^https?:\/\//i.test(streamUrl)) { state.lastPlayReason = 'invalid_stream_url'; return []; }
   const unsupportedReason = isUnsupportedOrDrmStream(playData, streamUrl);
-  if (unsupportedReason) {
-    state.lastPlayReason = unsupportedReason;
-    return [];
-  }
+  if (unsupportedReason) { state.lastPlayReason = unsupportedReason; return []; }
 
   const streamType = detectStreamType(playData.tur, streamUrl);
   const subtitles = pickSubtitles(playData.alt, root() + '/');
@@ -1748,34 +1239,14 @@ async function getPlay(id, episode) {
         noCoalesce: true,
         budget: budget
       });
-
       if (m3u.ok && m3u.text && m3u.text.indexOf('#EXTM3U') >= 0) {
         const parsed = parseHlsMasterPlaylist(m3u.text, m3u.url || streamUrl);
-        if (parsed.drm) {
-          state.lastPlayReason = 'drm_hls_key';
-          return [];
-        }
+        if (parsed.drm) { state.lastPlayReason = 'drm_hls_key'; return []; }
         if (parsed.variants.length > 1) {
-          const sources = [{
-            name: 'Drama Dizilerim',
-            title: 'Otomatik',
-            quality: 'Oto',
-            url: streamUrl,
-            type: 'hls',
-            headers: mainHeaders,
-            subtitles: subtitles
-          }];
+          const sources = [{ name: 'Drama Dizilerim', title: 'Otomatik', quality: 'Oto', url: streamUrl, type: 'hls', headers: mainHeaders, subtitles: subtitles }];
           for (let i = 0; i < parsed.variants.length; i++) {
             const v = parsed.variants[i];
-            sources.push({
-              name: 'Drama Dizilerim',
-              title: v.quality || 'Video',
-              quality: v.quality || '',
-              url: v.url,
-              type: 'hls',
-              headers: buildPlayHeaders(v.url, ticket.cookie),
-              subtitles: subtitles
-            });
+            sources.push({ name: 'Drama Dizilerim', title: v.quality || 'Video', quality: v.quality || '', url: v.url, type: 'hls', headers: buildPlayHeaders(v.url, ticket.cookie), subtitles: subtitles });
           }
           state.lastPlayReason = 'ok_master';
           return sources;
@@ -1785,51 +1256,23 @@ async function getPlay(id, episode) {
   }
 
   state.lastPlayReason = 'ok';
-  return [{
-    name: 'Drama Dizilerim',
-    title: mainQuality || 'Video',
-    quality: mainQuality,
-    url: streamUrl,
-    type: streamType,
-    headers: mainHeaders,
-    subtitles: subtitles
-  }];
+  return [{ name: 'Drama Dizilerim', title: mainQuality || 'Video', quality: mainQuality, url: streamUrl, type: streamType, headers: mainHeaders, subtitles: subtitles }];
 }
 
 async function getSearch(text) {
   const q = String(text || '').trim().slice(0, 80);
   if (!q) return { items: [], hasMore: false, total: 0 };
-
   const cacheKey = q.toLowerCase();
   const cached = state.caches.search.get(cacheKey);
   if (cached) return cached;
 
   const res = await httpRequest('/diziler?q=' + encodeURIComponent(q));
-  if (!res.ok) {
-    return {
-      items: [],
-      hasMore: false,
-      total: -1,
-      debug: formatDebug(res.meta, res.errorMessage || res.errorType || 'arama_hatasi')
-    };
-  }
+  if (!res.ok) return { items: [], hasMore: false, total: -1, debug: formatDebug(res.meta, res.errorMessage || res.errorType || 'arama_hatasi') };
 
   const items = readCards(res.text);
-  const output = {
-    items: items,
-    hasMore: false,
-    total: items.length,
-    debug: formatDebug(res.meta, 'sonuç ' + items.length)
-  };
-
+  const output = { items: items, hasMore: false, total: items.length, debug: formatDebug(res.meta, 'sonuç ' + items.length) };
   state.caches.search.set(cacheKey, output, LIMITS.SEARCH_TTL_MS);
   return output;
 }
 
-module.exports = {
-  getFilters: getFilters,
-  getCatalog: getCatalog,
-  getEpisodes: getEpisodes,
-  getPlay: getPlay,
-  getSearch: getSearch
-};
+module.exports = { getFilters: getFilters, getCatalog: getCatalog, getEpisodes: getEpisodes, getPlay: getPlay, getSearch: getSearch };

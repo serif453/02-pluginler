@@ -1,5 +1,5 @@
 /*
- * DirectDrama TR Shorts plugini (02 IPTV, 2026-12-05, 1.0.0). Kısa dikey dizilerin (NetShort, ReelShort, FreeReels, ShortMax,
+ * DirectDrama TR Shorts plugini (02 IPTV, 2026-12-05, 1.0.1). Kısa dikey dizilerin (NetShort, ReelShort, FreeReels, ShortMax,
  * DramaWave, FlickReels...) çok dilli dizini; bu dosya Türkçe katalog (~24.700 dizi; altyazılı ve Türkçe dublajlı). Ücretsiz ve üyeliksiz
  * (site: "every episode is free, no account needed"). Video düz HLS, bilet ya da şifre yok (2026-12-05 laptoptan denendi).
  * İngilizce katalog aynı kodla directdrama.js'te (yalnızca LANG farklı; iki dosya birlikte değiştirilir).
@@ -297,17 +297,21 @@ async function getPlay(id, episode) {
   var url = abs(data.url);
   if (!/^https?:\/\//i.test(url)) return [];
   // Video bazen sitenin kendi adresinde (/px/, /v/), bazen platformun sunucusunda. Sitenin adresindeki video ve altyazı
-  // dd_view çerezi ister; oynatıcı başlıkları videonun ve altyazının bütün isteklerine verir. Çerez ve Referer başka
-  // sunucuya gitmesin diye yalnızca video sitenin kendisindeyse eklenir (platform sunucusu Referer'ı da reddedebiliyor,
-  // FlickReels 403). Video başka sunucudaysa sitenin altyazısı çerezsiz açılmaz (403/404): o zaman altyazı verilmez.
+  // dd_view çerezi ister. Çerez ve Referer yalnızca sitenin kendi adreslerine gider: videoya video sitedeyse, altyazıya kendi
+  // başlığıyla (02 IPTV / Shorts 02 v0.191'den beri altyazının başlıkları videonunkinden ayrı; platform sunucusu Referer'ı
+  // reddedebiliyor, FlickReels 403).
   var own = sameSite(url);
-  var subtitles = pick && (own || !sameSite(abs(pick.url))) ? [{ url: abs(pick.url), lang: pick === tr ? 'tur' : 'eng' }] : [];
-  var headers = {};
-  if (own) {
-    headers['Referer'] = root() + '/';
-    var cookie = await getViewCookie();
-    if (cookie) headers['Cookie'] = cookie;
+  var siteHeaders = { 'Referer': root() + '/' };
+  var cookie = await getViewCookie();
+  if (cookie) siteHeaders['Cookie'] = cookie;
+  var subtitles = [];
+  if (pick) {
+    var subUrl = abs(pick.url);
+    var sub = { url: subUrl, lang: pick === tr ? 'tur' : 'eng' };
+    sub.headers = sameSite(subUrl) ? siteHeaders : {};
+    subtitles.push(sub);
   }
+  var headers = own ? siteHeaders : {};
   return [{
     name: NAME, title: 'Video', quality: '', url: url,
     type: String(data.type || 'hls') === 'hls' ? 'hls' : 'mp4',

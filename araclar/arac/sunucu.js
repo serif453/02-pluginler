@@ -278,7 +278,9 @@ function openWindow() {
   var tries = ['chromium', 'google-chrome-stable', 'google-chrome', 'brave'];
   (function next(i) {
     if (i >= tries.length) { openPath(URL_SELF); return; }
-    var child = cp.spawn(tries[i], ['--app=' + URL_SELF, '--user-data-dir=' + dataDir, '--window-size=1320,860', '--no-first-run'], { detached: true, stdio: 'ignore' });
+    var child = cp.spawn(tries[i], ['--app=' + URL_SELF, '--user-data-dir=' + dataDir, '--window-size=1320,860', '--no-first-run',
+      // Pencere sınıfı: KDE görev çubuğu pencereyi menüdeki "02 Plugin Aracı" kaydıyla eşleştirsin (StartupWMClass).
+      '--class=02-plugin-araci', '--name=02-plugin-araci'], { detached: true, stdio: 'ignore' });
     child.on('error', function () { next(i + 1); });
     // Pencerenin tarayıcısı kapanınca (ve sayfa bağlı değilse) program da kapanır.
     child.on('exit', function () { if (everConnected) closeIfGone(3000); });

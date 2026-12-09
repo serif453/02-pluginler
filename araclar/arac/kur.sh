@@ -26,6 +26,8 @@ Comment=Site kaydı ve plugin denemesi
 Exec=node "$ARAC/sunucu.js"
 Icon=02-plugin-araci
 Terminal=false
+StartupWMClass=02-plugin-araci
+StartupNotify=false
 Categories=Development;
 MASAUSTU
 

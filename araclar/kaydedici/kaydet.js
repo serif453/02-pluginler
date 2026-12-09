@@ -55,12 +55,23 @@ fs.mkdirSync(path.join(outDir, 'sayfalar'), { recursive: true });
 // ---- Gizli bilgileri silme ----
 var HIDDEN_REQ = ['cookie', 'authorization', 'proxy-authorization'];
 var HIDDEN_RES = ['set-cookie'];
+// IP adresi ve konum taşıyan başlıklar (ör. ağdaki bir Cloudflare katmanının eklediği true-client-ip, cf-ipcity) hiç yazılmaz.
+var PRIVATE_HEADER = /^(true-client-ip|x-forwarded-for|x-real-ip|forwarded|x-client-ip|cf-connecting-ip(v6)?|cf-ip[a-z-]*|cf-region[a-z-]*|cf-postal-code|cf-metro-code|cf-timezone|x-geo[a-z-]*)$/i;
 function cleanHeaders(h, hidden) {
   var out = {};
   Object.keys(h || {}).forEach(function (k) {
+    if (PRIVATE_HEADER.test(k)) return;
     out[k] = hidden.indexOf(k.toLowerCase()) >= 0 ? '[silindi]' : h[k];
   });
   return out;
+}
+// Cevaplardaki oturum anahtarları (ör. misafir girişinin accessToken'ı) yazılmaz; yalnızca alanın varlığı kalır.
+var TOKEN_FIELD = /("(?:[a-z]*_?)?(?:token|access_?token|refresh_?token|id_?token|session_?id|sessionid|secret|password)"\s*:\s*)"(?:[^"\\]|\\.)*"/gi;
+function cleanBody(kind, body) {
+  if (kind !== 'json' && kind !== 'html' && kind !== 'txt' && kind !== 'js') return body;
+  var text = body.toString('utf8');
+  var cleaned = text.replace(TOKEN_FIELD, '$1"[silindi]"');
+  return cleaned === text ? body : Buffer.from(cleaned, 'utf8');
 }
 var SECRET_KEY = '(?:pass|sifre|şifre|parola|pwd|password)';
 function cleanPost(s) {
@@ -171,7 +182,7 @@ function onResponse(res) {
     if (savedBytes + body.length > TOPLAM_SINIR) { e.govdeNotu = 'kayıt sınırı doldu, kaydedilmedi'; return; }
     savedBytes += body.length;
     var file = 'govdeler/' + String(e.no).padStart(4, '0') + '.' + kind;
-    fs.writeFileSync(path.join(outDir, file), body);
+    fs.writeFileSync(path.join(outDir, file), cleanBody(kind, body));
     e.govde = file;
   })().catch(function () {}));
 }
@@ -315,6 +326,41 @@ function traceChain(entry) {
   return chain;
 }
 
+// Plugin yazılabilir mi kararını hızlandıran işaretler: şifreli API, imzalı istek, lisans / DRM, ödeme.
+function warnings() {
+  var out = [];
+  var api = entries.filter(function (e) { return (e.tur === 'xhr' || e.tur === 'fetch') && e.govde; });
+  var opaque = api.filter(function (e) {
+    if (!/json|text\/plain/i.test(e.icerikTuru || '')) return false;
+    var t = bodyText(e.govde).trim();
+    return t.length >= 64 && /^[A-Za-z0-9+\/=\s]+$/.test(t);
+  });
+  if (opaque.length) {
+    out.push('Veri cevaplarının ' + opaque.length + ' tanesi okunur JSON değil, şifreli ya da kodlanmış görünüyor (ör. istek ' +
+      opaque.slice(0, 5).map(function (e) { return e.no; }).join(', ') + '). Sayfa bunları kendi JavaScript\'iyle çözüyor.');
+  }
+  var signed = {};
+  entries.forEach(function (e) {
+    Object.keys(e.istekBasliklari || {}).forEach(function (k) {
+      if (/^x-(signature|sign|sig|hmac|nonce)$|^x-.*-sign(ature)?$/i.test(k)) signed[k] = (signed[k] || 0) + 1;
+    });
+  });
+  var sk = Object.keys(signed);
+  if (sk.length) out.push('İstekler imzalı: ' + sk.map(function (k) { return '`' + k + '` (' + signed[k] + ' istek)'; }).join(', ') + '. İmzayı sayfadaki bir anahtar üretiyor.');
+  var drm = entries.filter(function (e) { return /widevine|playready|fairplay|drm|\/license/i.test(e.adres); });
+  if (drm.length) out.push('Lisans / DRM adresi istendi: ' + drm.slice(0, 3).map(function (e) { return '`' + shorten(e.adres, 100) + '`'; }).join(', ') + '. Oynatıcı lisansı da olabilir, DRM de: video listelerinde `#EXT-X-KEY` var mı bakılmalı.');
+  var keyed = entries.filter(function (e) { return e.govde && /m3u8$/.test(e.govde) && /#EXT-X-KEY:(?!METHOD=NONE)/.test(bodyText(e.govde)); });
+  if (keyed.length) out.push('Video listesinde şifreleme anahtarı var (`#EXT-X-KEY`, istek ' + keyed.map(function (e) { return e.no; }).join(', ') + ').');
+  var pay = 0;
+  entries.forEach(function (e) {
+    if (!e.govde || !/js|json|html|txt/.test(e.govde)) return;
+    var m = bodyText(e.govde).match(/\b(?:isPayUnlock|needPay|isVip|vipOnly|unlockEpisode\w*|coinPrice|payCoin\w*|isCharge\w*|chargeEpisode\w*)\b/g);
+    if (m) pay += m.length;
+  });
+  if (pay) out.push('Sitenin kodunda ödeme / kilit alanları geçiyor (' + pay + ' kez: jeton, VIP, bölüm kilidi). Bölümlerin bir kısmı ücretli olabilir.');
+  return out;
+}
+
 // ---- Özet ----
 function writeSummary(reason) {
   var lines = [];
@@ -342,6 +388,14 @@ function writeSummary(reason) {
     videos.push(e);
   });
   var segCount = entries.filter(function (e) { return isSegment(e.adres, e.icerikTuru); }).length;
+
+  var warn = warnings();
+  if (warn.length) {
+    L('## Dikkat');
+    L();
+    warn.forEach(function (w) { L('- ' + w); });
+    L();
+  }
 
   L('## Video adresleri');
   L();
@@ -409,7 +463,7 @@ function writeSummary(reason) {
   L('## Alan adları');
   L();
   var hosts = {};
-  entries.forEach(function (e) { try { var hn = new URL(e.adres).hostname; hosts[hn] = (hosts[hn] || 0) + 1; } catch (x) { /* data: vb. */ } });
+  entries.forEach(function (e) { try { var hn = new URL(e.adres).hostname; if (!hn) return; hosts[hn] = (hosts[hn] || 0) + 1; } catch (x) { /* data: vb. */ } });
   Object.keys(hosts).sort(function (a, b) { return hosts[b] - hosts[a]; }).forEach(function (hn) { L('- ' + hn + ': ' + hosts[hn]); });
   L();
   var failed = entries.filter(function (e) { return e.hata; });

@@ -45,12 +45,15 @@ Seçenekler: `--masaustu`, `--sure 120` (120 saniye sonra kendiliğinden biter),
   istek başlıkları, yüklenmiş sayfaların ve içlerindeki çerçevelerin (oynatıcı) son hâli.
 - Kaydedilmeyenler: resimler, yazı tipleri, stil dosyaları, video parçaları. Bunların yalnızca adresi listede durur.
   Tek cevap en çok 3 MB, bütün kayıt en çok 80 MB.
-- Silinenler: çerezler (`Cookie`, `Set-Cookie`), `Authorization` başlığı, formlardaki şifre alanları.
+- Silinenler: çerezler (`Cookie`, `Set-Cookie`), `Authorization` başlığı, formlardaki şifre alanları, IP adresi ve konum
+  taşıyan başlıklar (`true-client-ip`, `cf-ipcity` vb.), cevaplardaki oturum anahtarları (`accessToken`, `token` vb.).
 - **Sitede giriş yapma, şifre yazma.** Kayıt sohbete yükleniyor.
 - Kayıtlar deponun `kayitlar/` klasörüne yazılır. Bu klasör depoya girmez (`.gitignore`).
 
 ## Özet dosyası (`ozet.md`)
 
+- **Dikkat:** şifreli veri cevapları, imzalı istekler, lisans / DRM adresleri, ödeme ve kilit alanları. Plugin yazılabilir
+  mi sorusuna hızlı bakış.
 - **Video adresleri:** bulunan her `.m3u8`, `.mpd` ve `.mp4` adresi, hangi sayfanın istediği ve istek başlıkları
   (Referer, Origin…).
 - **Nereden geldi:** adres hangi cevapta geçiyor, o cevabın adresi hangi cevapta geçiyor… Sayfadan videoya giden yol.

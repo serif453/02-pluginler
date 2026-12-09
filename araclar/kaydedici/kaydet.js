@@ -347,10 +347,17 @@ function warnings() {
   });
   var sk = Object.keys(signed);
   if (sk.length) out.push('İstekler imzalı: ' + sk.map(function (k) { return '`' + k + '` (' + signed[k] + ' istek)'; }).join(', ') + '. İmzayı sayfadaki bir anahtar üretiyor.');
-  var drm = entries.filter(function (e) { return /widevine|playready|fairplay|drm|\/license/i.test(e.adres); });
+  var drm = entries.filter(function (e) { return /widevine|playready|fairplay|\bdrm\b|\/licen[cs]e/i.test(urlPath(e.adres)); });
   if (drm.length) out.push('Lisans / DRM adresi istendi: ' + drm.slice(0, 3).map(function (e) { return '`' + shorten(e.adres, 100) + '`'; }).join(', ') + '. Oynatıcı lisansı da olabilir, DRM de: video listelerinde `#EXT-X-KEY` var mı bakılmalı.');
   var keyed = entries.filter(function (e) { return e.govde && /m3u8$/.test(e.govde) && /#EXT-X-KEY:(?!METHOD=NONE)/.test(bodyText(e.govde)); });
-  if (keyed.length) out.push('Video listesinde şifreleme anahtarı var (`#EXT-X-KEY`, istek ' + keyed.map(function (e) { return e.no; }).join(', ') + ').');
+  if (keyed.length) {
+    var methods = {};
+    keyed.forEach(function (e) { (bodyText(e.govde).match(/#EXT-X-KEY:METHOD=([A-Z0-9-]+)/g) || []).forEach(function (m) { methods[m.split('=')[1]] = true; }); });
+    var only128 = Object.keys(methods).every(function (m) { return m === 'AES-128' || m === 'NONE'; });
+    out.push('Video listesinde şifreleme anahtarı var (`#EXT-X-KEY` ' + Object.keys(methods).join(', ') + ', istek ' + keyed.map(function (e) { return e.no; }).join(', ') + '). ' +
+      (only128 ? 'Standart HLS AES-128: anahtar listede açık adresle veriliyor, oynatıcı kendisi alır; engel değil.'
+               : 'AES-128 dışında bir yöntem: DRM ya da özel şifreleme olabilir, bakılmalı.'));
+  }
   var pay = 0;
   entries.forEach(function (e) {
     if (!e.govde || !/js|json|html|txt/.test(e.govde)) return;

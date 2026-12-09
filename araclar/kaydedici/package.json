@@ -1,8 +1,9 @@
 {
   "name": "plugin-kaydedici",
   "private": true,
-  "description": "Siteyi gezerken istekleri kaydeder; plugin yazmak için.",
+  "description": "Siteyi gezerken istekleri kaydeder; plugin yazmak için. hls.js: 02 Plugin Aracı penceresindeki video önizlemesi.",
   "dependencies": {
-    "playwright": "1.63.0"
+    "playwright": "1.63.0",
+    "hls.js": "1.7.5"
   }
 }

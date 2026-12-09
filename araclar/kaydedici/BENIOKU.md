@@ -4,6 +4,27 @@ Yeni plugin yazarken en çok vakit alan iş, videonun gerçek adresini ve o adre
 gerçek bir tarayıcıda açar. Sen bir bölüm oynatırken sayfaları ve arka plandaki bütün istekleri kaydeder. Sonunda bir
 özet ve sohbete yüklenecek bir `.zip` çıkarır. Plugini bu kayda bakarak yazıyoruz.
 
+## Pencereli program: 02 Plugin Aracı
+
+Aşağıdaki komutları yazmadan, tek pencereden kullanmak için. İki sekmesi var:
+
+- **Kayıt:** site adresini yaz, "Kaydı başlat"a bas. Açılan tarayıcıda bölüm aç, videoyu birkaç saniye oynat, "Bitir"e bas.
+  İstekler canlı listelenir; bitince "Dikkat" kutusu (şifreli cevap, imzalı istek, DRM, ödeme alanı), video adresleri ve
+  adresin nereden geldiği görünür. "Dosyayı göster" sohbete yüklenecek `.zip`'in klasörünü açar.
+- **Plugin dene:** plugini seç (dizi ve bölüm boş kalabilir), "Dene"ye bas. Beş adım (süzgeçler, liste, bölümler, video,
+  arama) tek tek işaretlenir; video, pluginin verdiği adres ve başlıklarla pencerede oynar. "Raporu göster" `.txt`
+  raporun klasörünü açar.
+
+Kurmak için (bir kez; Node.js ve Chromium kurulu olmalı, aşağıdaki ilk komut):
+
+```bash
+cd ~/02-pluginler && git pull && sh araclar/arac/kur.sh
+```
+
+Sonra uygulama menüsünden **02 Plugin Aracı** açılır. Pencerenin sağ üstü depoda yeni değişiklik varsa söyler, "Güncelle"
+indirir. Pencere kapanınca program bir dakika içinde kendiliğinden kapanır. Program yalnızca bu bilgisayardan açılır
+(127.0.0.1); başka cihaz bağlanamaz.
+
 ## Kurulum (bir kez, CachyOS)
 
 ```bash

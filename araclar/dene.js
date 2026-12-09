@@ -6,6 +6,8 @@
  * Çalıştırma: node araclar/dene.js shortizle                  (listedeki ilk dizi, 1. bölüm)
  *             node araclar/dene.js shortizle <dizi-kimliği> 3  (belirli dizi ve bölüm)
  * Sonuç terminalde ve kayitlar/dene-<plugin>-<zaman>.txt dosyasında; dosyayı sohbete yükle. Çerez değerleri dosyaya yazılmaz.
+ * --olaylar: her bölümün sonucu stdout'a JSON satırı olarak (02 Plugin Aracı penceresi için); videonun başlıkları yalnızca
+ * bu satırda, pencerenin önizlemesi için (dosyaya yazılmaz).
  */
 'use strict';
 var fs = require('fs');
@@ -15,9 +17,14 @@ var ROOT = path.join(__dirname, '..');
 var BROWSER_AGENT = 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36';
 var TIMEOUT_MS = 30000;
 
-var name = process.argv[2];
-var wantId = process.argv[3];
-var wantEp = parseInt(process.argv[4], 10) || 1;
+var argv = process.argv.slice(2);
+var olaylar = argv.indexOf('--olaylar') >= 0;
+argv = argv.filter(function (a) { return a !== '--olaylar'; });
+var name = argv[0];
+var wantId = argv[1];
+var wantEp = parseInt(argv[2], 10) || 1;
+function emit(obj) { if (olaylar) process.stdout.write(JSON.stringify(obj) + '\n'); }
+if (olaylar) console.log = function () { process.stderr.write(Array.prototype.join.call(arguments, ' ') + '\n'); };
 if (!name) { console.error('Kullanım: node araclar/dene.js <plugin> [dizi-kimliği] [bölüm]'); process.exit(2); }
 var file = path.join(ROOT, name.replace(/\.js$/, '') + '.js');
 if (!fs.existsSync(file)) { console.error('Plugin yok: ' + file); process.exit(2); }
@@ -36,7 +43,15 @@ globalThis.fetch = function (url, options) {
 };
 
 var lines = [];
-function out(s) { s = s === undefined ? '' : String(s); console.log(s); lines.push(s); }
+var section = null;
+function out(s) { s = s === undefined ? '' : String(s); console.log(s); lines.push(s); if (section && s.trim()) section.satirlar.push(s.trim()); }
+// Pencerede bir satır: süzgeçler, liste, bölümler, video, arama.
+function begin(label) { section = { ad: label, satirlar: [], t: Date.now(), r: requests }; }
+function end(ok) {
+  if (!section) return;
+  emit({ olay: 'adim', ad: section.ad, tamam: !!ok, sure: Number(((Date.now() - section.t) / 1000).toFixed(1)), istek: requests - section.r, satirlar: section.satirlar });
+  section = null;
+}
 function hide(h) {
   var o = {};
   Object.keys(h || {}).forEach(function (k) { o[k] = /^(cookie|authorization)$/i.test(k) ? '[' + String(h[k]).length + ' harf, gizlendi]' : h[k]; });
@@ -100,12 +115,16 @@ async function checkVideo(stream) {
   out('Plugin: ' + name + ' · ' + new Date().toISOString());
   out();
 
+  emit({ olay: 'basladi', plugin: name });
+  begin('Süzgeçler');
   var filters = await step('süzgeçler', function () { return plugin.getFilters(); });
   if (filters) {
     (filters.filters || []).forEach(function (f) { out('  ' + f.id + ': ' + (f.options || []).length + ' seçenek (' + (f.options || []).slice(0, 4).map(function (o) { return o.label; }).join(', ') + '…)'); });
     out('  sıralama: ' + (filters.sorts || []).map(function (s) { return s.label; }).join(', ') + (filters.partial ? ' (eksik)' : ''));
     ok.filtre = (filters.filters || []).length > 0;
   }
+  end(ok.filtre);
+  begin('Liste');
 
   var first = await step('liste, 1. sayfa', function () { return plugin.getCatalog({ values: {} }, 1); });
   if (first) {
@@ -137,13 +156,18 @@ async function checkVideo(stream) {
     }
   }
 
+  end(ok.liste);
   var id = wantId || (first && first.items && first.items[0] && first.items[0].id);
+  var previews = [];
+  begin('Bölümler');
   if (id) {
     var eps = await step('bölümler (' + id + ')', function () { return plugin.getEpisodes(id); });
     if (eps) {
       out('  ' + (eps.title || '?') + ': ' + (eps.episodes || []).length + ' bölüm, afiş ' + (eps.poster ? 'var' : 'yok') + ', konu ' + (eps.description ? 'var' : 'yok') + ' · ' + (eps.debug || ''));
       ok.bolum = (eps.episodes || []).length > 0;
     }
+    end(ok.bolum);
+    begin('Video');
     var play = await step('video (' + id + ', ' + wantEp + '. bölüm)', function () { return plugin.getPlay(id, wantEp); });
     var streams = Array.isArray(play) ? play : (play && play.streams) || [];
     if (play) out('  ' + streams.length + ' kaynak');
@@ -151,16 +175,23 @@ async function checkVideo(stream) {
       out('  * ' + (st.title || st.name) + ' · ' + st.type + ' · ' + short(st.url, 110));
       out('    başlıklar: ' + JSON.stringify(hide(st.headers)) + (st.subtitles && st.subtitles.length ? ' · altyazı ' + st.subtitles.length : ''));
       try { if (await checkVideo(st)) ok.video = true; } catch (e) { out('  video denetimi hata: ' + e.message); }
+      previews.push({ url: st.url, type: st.type, title: st.title || st.name || '', headers: st.headers || {}, bolum: wantEp, dizi: id });
     }
+    end(ok.video);
   } else {
     out('[bölümler] listede dizi yok, atlandı');
+    end(false);
+    begin('Video');
+    end(false);
   }
+  begin('Arama');
 
   var search = await step('arama ("aşk")', function () { return plugin.getSearch('aşk'); });
   if (search) {
     out('  ' + (search.items || []).length + ' sonuç · ' + (search.debug || ''));
     ok.arama = (search.items || []).length > 0;
   }
+  end(ok.arama);
 
   out();
   out('Sonuç: ' + Object.keys(ok).map(function (k) { return k + ' ' + (ok[k] ? 'tamam' : 'YOK'); }).join(', '));
@@ -169,5 +200,7 @@ async function checkVideo(stream) {
   var report = path.join(dir, 'dene-' + name.replace(/\.js$/, '') + '-' + new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19) + '.txt');
   fs.writeFileSync(report, lines.join('\n') + '\n');
   console.log('\nRapor: ' + report);
-  process.exit(Object.keys(ok).every(function (k) { return ok[k]; }) ? 0 : 1);
+  emit({ olay: 'bitti', sonuc: ok, rapor: report, metin: lines.join('\n'), video: previews });
+  var code = Object.keys(ok).every(function (k) { return ok[k]; }) ? 0 : 1;
+  process.stdout.write('', function () { process.exit(code); });
 })();

@@ -8,6 +8,7 @@
  *              --cikti <klasör>  kaydın yazılacağı yer (varsayılan: depo kökünde kayitlar/)
  *              --sure <saniye>   bu kadar saniye sonra kendiliğinden bitir
  *              --gorunmez        pencere açmadan (yalnızca deneme için)
+ *              --olaylar         her olayı stdout'a JSON satırı olarak yazar (02 Plugin Aracı penceresi için)
  *
  * Bitirmek: tarayıcı penceresini kapat ya da terminalde Ctrl+C.
  * Kayıttan çerezler, Authorization başlığı ve formlardaki şifre alanları silinir. Kayıt klasörü depoya girmez (.gitignore).
@@ -24,16 +25,20 @@ var GONDERILEN_SINIR = 20000;           // POST gövdesinin kaydedilen kısmı
 
 // ---- Seçenekler ----
 var args = process.argv.slice(2);
-var opts = { masaustu: false, cikti: null, sure: 0, gorunmez: false, adres: null };
+var opts = { masaustu: false, cikti: null, sure: 0, gorunmez: false, olaylar: false, adres: null };
 for (var i = 0; i < args.length; i++) {
   var a = args[i];
   if (a === '--masaustu') opts.masaustu = true;
   else if (a === '--gorunmez') opts.gorunmez = true;
+  else if (a === '--olaylar') opts.olaylar = true;
   else if (a === '--cikti') opts.cikti = args[++i];
   else if (a === '--sure') opts.sure = Number(args[++i]) || 0;
   else if (!a.startsWith('--') && !opts.adres) opts.adres = a;
   else { console.error('Bilinmeyen seçenek: ' + a); process.exit(2); }
 }
+// Pencere (araclar/arac) olayları stdout'tan JSON satırı olarak okur; insan için yazılanlar o zaman stderr'e gider.
+function emit(obj) { if (opts.olaylar) process.stdout.write(JSON.stringify(obj) + '\n'); }
+if (opts.olaylar) console.log = function () { process.stderr.write(Array.prototype.join.call(arguments, ' ') + '\n'); };
 if (!opts.adres) {
   console.error('Kullanım: node araclar/kaydedici/kaydet.js https://site.com [--masaustu] [--sure 120]');
   process.exit(2);
@@ -158,6 +163,20 @@ function onRequest(req) {
   pending.push(req.allHeaders().then(function (h) { e.istekBasliklari = cleanHeaders(h, HIDDEN_REQ); }, function () {}));
 }
 
+// Pencerede gösterilen tür adı.
+function label(e) {
+  var type = e.icerikTuru || '';
+  if (isPlaylist(e.adres, type) || isVideoFile(e.adres, type)) return 'video';
+  if (isSegment(e.adres, type)) return 'parça';
+  if (/\.(vtt|srt)$/i.test(urlPath(e.adres)) || /vtt|subrip/i.test(type)) return 'altyazı';
+  return { document: 'sayfa', xhr: 'veri', fetch: 'veri', script: 'betik', image: 'resim', media: 'medya', stylesheet: 'stil',
+    font: 'yazı tipi', websocket: 'websocket' }[e.tur] || 'diğer';
+}
+
+function emitEntry(e) {
+  emit({ olay: 'istek', no: e.no, tur: label(e), durum: e.durum, hata: e.hata, adres: e.adres, yontem: e.yontem, zaman: e.zaman });
+}
+
 function onResponse(res) {
   var e = byRequest.get(res.request());
   if (!e) return;
@@ -168,6 +187,7 @@ function onResponse(res) {
     e.cevapBasliklari = cleanHeaders(h, HIDDEN_RES);
     var type = (h['content-type'] || '').split(';')[0].trim();
     e.icerikTuru = type;
+    emitEntry(e);
     if (e.durum >= 300 && e.durum < 400) { e.govdeNotu = 'yönlendirme'; return; }
     var kind = bodyKind(e.adres, type);
     if (isSegment(e.adres, type) || isVideoFile(e.adres, type)) { e.govdeNotu = 'video parçası, kaydedilmedi'; return; }
@@ -192,6 +212,7 @@ function onFailed(req) {
   if (!e) return;
   var f = req.failure();
   e.hata = (f && f.errorText) || 'başarısız';
+  emitEntry(e);
 }
 
 // Sayfa yüklenince görünen hâlini (JavaScript'in kurduğu hâliyle) ve içindeki çerçeveleri kaydeder.
@@ -397,6 +418,7 @@ function writeSummary(reason) {
   var segCount = entries.filter(function (e) { return isSegment(e.adres, e.icerikTuru); }).length;
 
   var warn = warnings();
+  var videoList = [];
   if (warn.length) {
     L('## Dikkat');
     L();
@@ -429,6 +451,7 @@ function writeSummary(reason) {
     if (v.yonlendiren) L('- Şu isteğin yönlendirmesiyle geldi: ' + v.yonlendiren + ' (`' + shorten(entries[v.yonlendiren - 1].adres, 150) + '`)');
     L();
     var chain = traceChain(v);
+    videoList.push({ no: v.no, adres: v.adres, tur: kind, zincir: chain.map(function (c) { return { no: c.no, adres: c.adres, tur: c.tur, eslesen: c.eslesen }; }) });
     if (chain.length) {
       L('**Nereden geldi** (her adımda bir önceki adres hangi cevapta geçiyor):');
       L();
@@ -481,7 +504,7 @@ function writeSummary(reason) {
     L();
   }
   fs.writeFileSync(path.join(outDir, 'ozet.md'), lines.join('\n'));
-  return { videos: videos.length, segments: segCount };
+  return { videos: videos.length, segments: segCount, warn: warn, videoList: videoList, text: lines.join('\n') };
 }
 
 // ---- Başlatma ve bitirme ----
@@ -528,7 +551,11 @@ async function finish(reason) {
   console.log('Sohbete yüklenecek dosya (' + zipMb + ' MB):');
   console.log('        ' + zipPath);
   if (!s.videos) console.log('Uyarı: video adresi görülmedi. Bölümü açıp videoyu birkaç saniye oynattığından emin ol.');
-  process.exit(0);
+  emit({ olay: 'bitti', klasor: outDir, zip: zipPath, zipMb: Number(zipMb), istek: entries.length,
+    cevap: entries.filter(function (e) { return e.govde; }).length, mb: Number((savedBytes / 1048576).toFixed(1)),
+    dikkat: s.warn, videolar: s.videoList, parca: s.segments, ozet: s.text });
+  // stdout boşalmadan çıkılmasın (borudaki son satır kaybolmasın).
+  process.stdout.write('', function () { process.exit(0); });
 }
 
 (async function main() {
@@ -536,6 +563,7 @@ async function finish(reason) {
     await launch();
   } catch (e) {
     console.error('Tarayıcı açılamadı. Kurulum adımlarını yaptın mı? (araclar/kaydedici/BENIOKU.md)\n' + e.message.split('\n')[0]);
+    emit({ olay: 'hata', mesaj: 'Tarayıcı açılamadı: ' + e.message.split('\n')[0] });
     process.exit(1);
   }
   var ctxOpts = { locale: 'tr-TR', timezoneId: 'Europe/Istanbul' };
@@ -554,6 +582,7 @@ async function finish(reason) {
   });
   if (opts.sure > 0) setTimeout(function () { finish(opts.sure + ' sn doldu'); }, opts.sure * 1000);
 
+  emit({ olay: 'basladi', adres: startUrl.href, tarayici: browserName, gorunum: opts.masaustu ? 'masaustu' : 'telefon' });
   console.log('Kayıt başladı: ' + startUrl.href + ' (' + browserName + ', ' + (opts.masaustu ? 'masaüstü' : 'telefon') + ' görünümü)');
   console.log('Bir diziye gir, bir bölüm aç, videoyu birkaç saniye oynat. Bitince pencereyi kapat (ya da burada Ctrl+C).');
   console.log('Giriş yapma ve şifre yazma: kayıt sohbete yüklenecek.\n');

@@ -157,11 +157,26 @@ function gitStatus() {
   });
 }
 
-// ---- Pencere açık mı ----
-var lastPing = Date.now() + 60000;   // ilk açılışa 2 dakika
+// ---- Pencere kapanınca program da kapanır ----
+// Pencere kapanırken haber verir (/api/kapat); birkaç saniye içinde yeniden bağlanmazsa (sayfa yenilemesi değilse) süren
+// kayıt düzgün bitirilir (zip yazılır), deneme durdurulur ve program kapanır. Haber gelmezse yedek: 30 sn sessizlik.
+var lastPing = Date.now() + 60000;   // ilk açılışa 90 sn
+var everConnected = false, closing = false;
+function shutdown() {
+  if (closing) return;
+  closing = true;
+  if (jobs.dene) jobs.dene.kill('SIGTERM');
+  if (!jobs.kayit) return process.exit(0);
+  jobs.kayit.on('exit', function () { process.exit(0); });
+  jobs.kayit.kill('SIGINT');
+  setTimeout(function () { process.exit(0); }, 30000).unref();
+}
+function closeIfGone(ms) {
+  setTimeout(function () { if (listeners.size === 0) shutdown(); }, ms);
+}
 setInterval(function () {
-  if (Date.now() - lastPing > 60000 && !jobs.kayit && !jobs.dene && listeners.size === 0) process.exit(0);
-}, 15000).unref();
+  if (Date.now() - lastPing > 30000 && listeners.size === 0 && !jobs.kayit && !jobs.dene) shutdown();
+}, 5000).unref();
 
 // ---- Sunucu ----
 var page = fs.readFileSync(path.join(__dirname, 'arayuz.html'), 'utf8');
@@ -189,10 +204,12 @@ var server = http.createServer(async function (req, res) {
     res.write('retry: 2000\n\n');
     history.kayit.concat(history.dene).forEach(function (o) { res.write('data: ' + JSON.stringify(o) + '\n\n'); });
     listeners.add(res);
-    req.on('close', function () { listeners.delete(res); lastPing = Date.now(); });
+    everConnected = true;
+    res.on('close', function () { listeners.delete(res); lastPing = Date.now(); });
     return;
   }
   if (u.pathname === '/api/vekil') return vekil(req, res, q);
+  if (u.pathname === '/api/kapat') { send(res, 204, ''); closeIfGone(4000); return; }
   if (req.method !== 'POST') return send(res, 405, 'Yöntem');
   var body = await readBody(req);
   lastPing = Date.now();
@@ -263,7 +280,8 @@ function openWindow() {
     if (i >= tries.length) { openPath(URL_SELF); return; }
     var child = cp.spawn(tries[i], ['--app=' + URL_SELF, '--user-data-dir=' + dataDir, '--window-size=1320,860', '--no-first-run'], { detached: true, stdio: 'ignore' });
     child.on('error', function () { next(i + 1); });
-    child.unref();
+    // Pencerenin tarayıcısı kapanınca (ve sayfa bağlı değilse) program da kapanır.
+    child.on('exit', function () { if (everConnected) closeIfGone(3000); });
   })(0);
 }
 

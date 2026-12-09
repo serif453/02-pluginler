@@ -485,6 +485,8 @@ function connect() {
   };
 }
 setInterval(function () { api('/api/nabiz'); }, 20000);
+// Pencere kapanırken programa haber ver (kapanıyor mu, yenileniyor mu, program birkaç saniye bekleyip anlar).
+window.addEventListener('pagehide', function () { try { navigator.sendBeacon('/api/kapat?a=' + encodeURIComponent(KEY)); } catch (e) {} });
 durum();
 connect();
 </script>

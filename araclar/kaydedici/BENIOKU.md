@@ -22,7 +22,7 @@ cd ~/02-pluginler && git pull && sh araclar/arac/kur.sh
 ```
 
 Sonra uygulama menüsünden **02 Plugin Aracı** açılır. Pencerenin sağ üstü depoda yeni değişiklik varsa söyler, "Güncelle"
-indirir. Pencere kapanınca program bir dakika içinde kendiliğinden kapanır. Program yalnızca bu bilgisayardan açılır
+indirir. Pencere kapanınca program birkaç saniye içinde kendiliğinden kapanır; süren kayıt önce kaydedilir (zip yazılır), süren deneme durdurulur. Program yalnızca bu bilgisayardan açılır
 (127.0.0.1); başka cihaz bağlanamaz.
 
 ## Kurulum (bir kez, CachyOS)

@@ -545,7 +545,7 @@ async function launch() {
   for (var t of tries) {
     if (t.varMi && !fs.existsSync(t.varMi)) continue;
     try {
-      browser = await require('playwright').chromium.launch(Object.assign({ headless: headless }, t.o));
+      browser = await require('playwright').chromium.launch(Object.assign({ headless: headless, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false }, t.o));   // Bitir/Ctrl+C: önce kayıt yazılsın (Playwright kendisi kapatmasın)
       browserName = t.ad;
       return;
     } catch (e) { lastErr = e; }

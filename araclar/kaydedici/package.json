@@ -1,0 +1,8 @@
+{
+  "name": "plugin-kaydedici",
+  "private": true,
+  "description": "Siteyi gezerken istekleri kaydeder; plugin yazmak için.",
+  "dependencies": {
+    "playwright": "1.63.0"
+  }
+}

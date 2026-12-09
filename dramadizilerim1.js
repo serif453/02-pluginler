@@ -1,5 +1,5 @@
 /*
- * Drama Dizilerim 1 Shorts plugini (02 IPTV, 2026-12-09, 1.0.2). dramadizilerim1.com: 30+ kısa dizi platformu (DramaWave,
+ * Drama Dizilerim 1 Shorts plugini (02 IPTV, 2026-12-09, 1.0.3). dramadizilerim1.com: 30+ kısa dizi platformu (DramaWave,
  * ReelShort, DramaBox, NetShort, FlickReels...) Türkçe altyazılı / dublajlı. Ücretsiz, üyeliksiz; VIP yalnızca reklamsız.
  * Eski dramadizilerim.net'ten (dramadizilerim.js) farklı yapı: Next.js, video için bilet / iş kanıtı yok.
  * Plugin kaydediciyle (araclar/kaydedici) çıkarıldı; bulut makinesinden siteye erişilemiyor, laptopta denenecek.
@@ -158,11 +158,11 @@ async function getCatalog(query, pageNo) {
 
 /** İzleme sayfasındaki bölümler, sırayla: [{id, season, number}]. İlk bölümün bağlantısında ?s=&e= yok (1. sezon 1. bölüm). */
 function episodesOf(flight, slug) {
-  // Bölüm bağlantısı: "$L28","<uuid>",{...,"href":"/izle/<slug>?s=1&e=2",...}. İzleme sayfasında href ilk alan, dizi
+  // Bölüm bağlantısı: "$L28","<uuid ya da legacy-<onaltılık>> (ShortMax gibi eski platformlar)",{...,"href":"/izle/<slug>?s=1&e=2",...}. İzleme sayfasında href ilk alan, dizi
   // sayfasında (/dizi/) önce prefetch / className geliyor. Bağlantının dizi adı bu dizinin adı olmayabilir (yönlendirme);
   // öyleyse en çok bölümü olan ad alınır.
   var groups = {}, seen = {};
-  var re = /"\$L[0-9a-z]+","([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})",\{(?:"[A-Za-z-]+":(?:false|true|null|"[^"]*"),)*"href":"\/izle\/([a-z0-9-]+)(?:\?s=(\d+)&e=(\d+))?"/g, m;
+  var re = /"\$L[0-9a-z]+","([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|legacy-[0-9a-f]{16,96})",\{(?:"[A-Za-z-]+":(?:false|true|null|"[^"]*"),)*"href":"\/izle\/([a-z0-9-]+)(?:\?s=(\d+)&e=(\d+))?"/g, m;
   while ((m = re.exec(flight))) {
     if (seen[m[1]]) continue;
     seen[m[1]] = true;

@@ -1,6 +1,6 @@
 {
   "name": "02 IPTV katalogları",
-  "version": "1.3.36",
+  "version": "1.3.37",
   "scrapers": [
     {
       "id": "sezonlukdizi",
@@ -151,7 +151,7 @@
     {
       "id": "dramadizilerim1",
       "name": "Drama Dizilerim 1",
-      "version": "1.0.2",
+      "version": "1.0.3",
       "filename": "dramadizilerim1.js",
       "supportedTypes": [
         "shorts"

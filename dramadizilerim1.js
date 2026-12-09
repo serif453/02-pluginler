@@ -1,5 +1,5 @@
 /*
- * Drama Dizilerim 1 Shorts plugini (02 IPTV, 2026-12-09, 1.0.0). dramadizilerim1.com: 30+ kısa dizi platformu (DramaWave,
+ * Drama Dizilerim 1 Shorts plugini (02 IPTV, 2026-12-09, 1.0.1). dramadizilerim1.com: 30+ kısa dizi platformu (DramaWave,
  * ReelShort, DramaBox, NetShort, FlickReels...) Türkçe altyazılı / dublajlı. Ücretsiz, üyeliksiz; VIP yalnızca reklamsız.
  * Eski dramadizilerim.net'ten (dramadizilerim.js) farklı yapı: Next.js, video için bilet / iş kanıtı yok.
  * Plugin kaydediciyle (araclar/kaydedici) çıkarıldı; bulut makinesinden siteye erişilemiyor, laptopta denenecek.
@@ -175,6 +175,21 @@ function field(flight, key) {
   try { return JSON.parse('"' + m[1] + '"'); } catch (e) { return m[1]; }
 }
 
+/** Bu dizinin oynatıcı verisi (sayfada başka dizilerin "title" / "poster" alanları da var: bildirimler, öneriler). */
+function seriesMeta(flight, slug, html) {
+  var i = flight.indexOf('"titleSlug":"' + slug + '"');
+  var own = i >= 0 ? flight.slice(i, i + 4000) : '';
+  var title = field(own, 'title').replace(/\s+—\s+\d+\.\s*bölüm\s*$/i, '');
+  if (!title) {
+    var og = /<meta property="og:title" content="([^"]*)"/.exec(html);
+    title = og ? decode(og[1]).split(/\s+[|–—]\s+/)[0] : '';
+  }
+  var d = new RegExp('/(?:dizi|izle)/' + slug + '(?:#[a-z]+)?","inLanguage":"[a-z]+","description":"((?:[^"\\\\]|\\\\.){1,4000})"').exec(flight);
+  var description = '';
+  if (d) { try { description = JSON.parse('"' + d[1] + '"'); } catch (e) { description = d[1]; } }
+  return { title: title, poster: field(own, 'poster') || null, description: description };
+}
+
 async function watchData(slug) {
   var r = await request('/izle/' + slug, { referer: BASE + '/dizi/' + slug });
   if (!r.res.ok) return null;
@@ -191,11 +206,11 @@ async function getEpisodes(id) {
   var seasons = {};
   w.episodes.forEach(function (e) { seasons[e.season] = true; });
   var multi = Object.keys(seasons).length > 1;
-  var og = /<meta property="og:title" content="([^"]*)"/.exec(w.html);
+  var meta = seriesMeta(w.flight, slug, w.html);
   return {
-    title: field(w.flight, 'title') || (og ? decode(og[1]).split(/\s[|–-]\s/)[0] : ''),
-    poster: field(w.flight, 'poster') || null,
-    description: field(w.flight, 'description'),
+    title: meta.title,
+    poster: meta.poster,
+    description: meta.description,
     // Birden çok sezonda bölümler sırayla numaralanır (getPlay aynı sırayı kullanır).
     episodes: w.episodes.map(function (e, i) {
       return { number: multi ? i + 1 : e.number, title: multi ? 'S' + e.season + ' · Bölüm ' + e.number : 'Bölüm ' + e.number, duration: 0 };

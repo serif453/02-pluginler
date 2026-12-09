@@ -1,5 +1,5 @@
 /*
- * DramaFlex Shorts plugini (02 IPTV, 2026-12-09, 1.0.0). dramaflex.net: Türkçe altyazılı / dublajlı kısa diziler (ReelShort,
+ * DramaFlex Shorts plugini (02 IPTV, 2026-12-09, 1.0.1). dramaflex.net: Türkçe altyazılı / dublajlı kısa diziler (ReelShort,
  * DramaBox, NetShort, ShortMax...). Site "ücretsiz, jetonsuz" diyor; giriş yalnızca beğeni, liste ve yorum için.
  * Plugin kaydediciyle (araclar/kaydedici) çıkarıldı; bulut makinesinden siteye erişilemiyor, laptopta denenecek.
  *
@@ -80,12 +80,13 @@ function ownHost(u) {
 /** Sayfadaki dizi kartları: içinde afiş olan /dizi/<slug> bağlantıları (sıra korunur, aynı dizi bir kez). */
 function readCards(html) {
   var out = [], seen = {};
-  var re = /<a\b([^>]*\bhref="\/dizi\/([a-z0-9-]+)"[^>]*)>([\s\S]*?)<\/a>/g, m;
+  // Bağlantı göreli ya da tam adres olabilir, sonu /bolum-N olabilir; afiş src ya da data-src'de (tembel yükleme).
+  var re = /<a\b([^>]*\bhref="(?:https?:\/\/(?:www\.)?dramaflex\.net)?\/dizi\/([a-z0-9-]+)(?:\/[^"]*)?"[^>]*)>([\s\S]*?)<\/a>/g, m;
   while ((m = re.exec(String(html || '')))) {
     var attrs = m[1], slug = m[2], inner = m[3];
     if (seen[slug] || inner.indexOf('<img') < 0) continue;
     var img = /<img\b[^>]*>/.exec(inner)[0];
-    var src = /\bsrc="([^"]+)"/.exec(img), alt = /\balt="([^"]*)"/.exec(img);
+    var src = /\bdata-src="([^"]+)"/.exec(img) || /\bsrc="(?!data:)([^"]+)"/.exec(img), alt = /\balt="([^"]*)"/.exec(img);
     var name = /class="card-name"[^>]*>([\s\S]*?)<\/div>/.exec(inner), dataTitle = /\bdata-title="([^"]*)"/.exec(attrs);
     var title = (name && plain(name[1])) || (dataTitle && decode(dataTitle[1])) || (alt && decode(alt[1])) || slug.replace(/-/g, ' ');
     var count = /(\d+)\s*Bölüm/i.exec(plain(inner) + ' ' + (/\bdata-meta="([^"]*)"/.exec(attrs) || ['', ''])[1]);
@@ -162,7 +163,13 @@ async function getCatalog(query, pageNo) {
   try { r = await request(path || '/'); } catch (e) { return { items: [], hasMore: false, total: -1, debug: failLine(e) }; }
   if (!r.res.ok) return { items: [], hasMore: false, total: -1, debug: debugLine() };
   var items = readCards(r.text);
-  return { items: items, hasMore: items.length > 0 && hasNext(r.text, pageNo), total: -1, debug: debugLine('dizi ' + items.length) };
+  var clue = '';
+  if (!items.length) {
+    // Boş liste: sayfada dizi bağlantısı var mı, nasıl yazılmış (kart biçimi kayıtta görülmedi).
+    var links = String(r.text).match(/\/dizi\/[a-z0-9-]+[^"' >]{0,20}/g) || [];
+    clue = ' · dizi bağlantısı ' + links.length + (links.length ? ' (ör. ' + links[0] + ')' : '') + ' · img ' + (String(r.text).match(/<img\b/g) || []).length;
+  }
+  return { items: items, hasMore: items.length > 0 && hasNext(r.text, pageNo), total: -1, debug: debugLine('dizi ' + items.length + clue) };
 }
 
 /** Metindeki konumdan başlayan JSON nesnesi (dizgi içindeki parantezler sayılmaz). */

@@ -1,5 +1,5 @@
 /*
- * Drama Dizilerim 1 Shorts plugini (02 IPTV, 2026-12-09, 1.0.1). dramadizilerim1.com: 30+ kısa dizi platformu (DramaWave,
+ * Drama Dizilerim 1 Shorts plugini (02 IPTV, 2026-12-09, 1.0.2). dramadizilerim1.com: 30+ kısa dizi platformu (DramaWave,
  * ReelShort, DramaBox, NetShort, FlickReels...) Türkçe altyazılı / dublajlı. Ücretsiz, üyeliksiz; VIP yalnızca reklamsız.
  * Eski dramadizilerim.net'ten (dramadizilerim.js) farklı yapı: Next.js, video için bilet / iş kanıtı yok.
  * Plugin kaydediciyle (araclar/kaydedici) çıkarıldı; bulut makinesinden siteye erişilemiyor, laptopta denenecek.
@@ -158,13 +158,19 @@ async function getCatalog(query, pageNo) {
 
 /** İzleme sayfasındaki bölümler, sırayla: [{id, season, number}]. İlk bölümün bağlantısında ?s=&e= yok (1. sezon 1. bölüm). */
 function episodesOf(flight, slug) {
-  var out = [], seen = {};
-  var re = new RegExp('"\\$L[0-9a-z]+","([0-9a-f-]{36})",\\{"href":"/izle/' + slug + '(?:\\?s=(\\d+)&e=(\\d+))?"', 'g'), m;
+  // Bölüm bağlantısı: "$L28","<uuid>",{...,"href":"/izle/<slug>?s=1&e=2",...}. İzleme sayfasında href ilk alan, dizi
+  // sayfasında (/dizi/) önce prefetch / className geliyor. Bağlantının dizi adı bu dizinin adı olmayabilir (yönlendirme);
+  // öyleyse en çok bölümü olan ad alınır.
+  var groups = {}, seen = {};
+  var re = /"\$L[0-9a-z]+","([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})",\{(?:"[A-Za-z-]+":(?:false|true|null|"[^"]*"),)*"href":"\/izle\/([a-z0-9-]+)(?:\?s=(\d+)&e=(\d+))?"/g, m;
   while ((m = re.exec(flight))) {
     if (seen[m[1]]) continue;
     seen[m[1]] = true;
-    out.push({ id: m[1], season: Number(m[2] || 1), number: Number(m[3] || 1) });
+    (groups[m[2]] = groups[m[2]] || []).push({ id: m[1], watch: m[2], season: Number(m[3] || 1), number: Number(m[4] || 1) });
   }
+  var out = groups[slug];
+  if (!out) Object.keys(groups).forEach(function (k) { if (!out || groups[k].length > out.length) out = groups[k]; });
+  out = out || [];
   out.sort(function (a, b) { return a.season - b.season || a.number - b.number; });
   return out;
 }
@@ -187,14 +193,31 @@ function seriesMeta(flight, slug, html) {
   var d = new RegExp('/(?:dizi|izle)/' + slug + '(?:#[a-z]+)?","inLanguage":"[a-z]+","description":"((?:[^"\\\\]|\\\\.){1,4000})"').exec(flight);
   var description = '';
   if (d) { try { description = JSON.parse('"' + d[1] + '"'); } catch (e) { description = d[1]; } }
-  return { title: title, poster: field(own, 'poster') || null, description: description };
+  if (!description) {
+    var md = /<meta name="description" content="([^"]*)"/.exec(html);
+    description = md ? decode(md[1]) : '';
+  }
+  var ogi = /<meta property="og:image" content="([^"]*)"/.exec(html);
+  return { title: title, poster: field(own, 'poster') || (ogi ? decode(ogi[1]) : null), description: description };
 }
 
+function pathOf(res, fallback) { try { return new URL(res.url).pathname; } catch (e) { return fallback; } }
+
+/** Önce izleme sayfası; bölüm bulunamazsa dizi sayfası (/dizi/). note: hangi sayfaların açıldığı (rapor için). */
 async function watchData(slug) {
   var r = await request('/izle/' + slug, { referer: BASE + '/dizi/' + slug });
-  if (!r.res.ok) return null;
-  var flight = flightText(r.text);
-  return { flight: flight, episodes: episodesOf(flight, slug), html: r.text };
+  var note = '/izle → ' + r.res.status + ' ' + pathOf(r.res, '/izle/' + slug);
+  var flight = r.res.ok ? flightText(r.text) : '';
+  var w = { flight: flight, episodes: episodesOf(flight, slug), html: r.res.ok ? r.text : '', note: note };
+  if (w.episodes.length) return w;
+  var d = await request('/dizi/' + slug);
+  w.note += ' · /dizi → ' + d.res.status + ' ' + pathOf(d.res, '/dizi/' + slug);
+  if (!d.res.ok) return w;
+  var f2 = flightText(d.text);
+  var eps = episodesOf(f2, slug);
+  w.note += ' · bölüm ' + eps.length;
+  if (!eps.length) return w;
+  return { flight: f2 + flight, episodes: eps, html: d.text, note: w.note };
 }
 
 async function getEpisodes(id) {
@@ -206,7 +229,7 @@ async function getEpisodes(id) {
   var seasons = {};
   w.episodes.forEach(function (e) { seasons[e.season] = true; });
   var multi = Object.keys(seasons).length > 1;
-  var meta = seriesMeta(w.flight, slug, w.html);
+  var meta = seriesMeta(w.flight, (w.episodes[0] && w.episodes[0].watch) || slug, w.html);
   return {
     title: meta.title,
     poster: meta.poster,
@@ -215,7 +238,7 @@ async function getEpisodes(id) {
     episodes: w.episodes.map(function (e, i) {
       return { number: multi ? i + 1 : e.number, title: multi ? 'S' + e.season + ' · Bölüm ' + e.number : 'Bölüm ' + e.number, duration: 0 };
     }),
-    debug: debugLine('bölüm ' + w.episodes.length)
+    debug: debugLine('bölüm ' + w.episodes.length + (w.episodes.length && w.episodes[0].watch === slug ? '' : ' · ' + w.note))
   };
 }
 
@@ -229,7 +252,7 @@ async function getPlay(id, episode) {
   var ep = Object.keys(seasons).length > 1 ? w.episodes[n - 1]
     : w.episodes.filter(function (e) { return e.number === n; })[0];
   if (!ep) return [];
-  var referer = BASE + '/izle/' + slug + (ep.season === 1 && ep.number === 1 ? '' : '?s=' + ep.season + '&e=' + ep.number);
+  var referer = BASE + '/izle/' + (ep.watch || slug) + (ep.season === 1 && ep.number === 1 ? '' : '?s=' + ep.season + '&e=' + ep.number);
   var r = await request('/api/playback?episodeId=' + encodeURIComponent(ep.id), { json: true, referer: referer });
   var d; try { d = JSON.parse(r.text); } catch (e) { d = null; }
   if (!d || !d.success || !d.url) return [];

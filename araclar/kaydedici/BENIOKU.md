@@ -59,3 +59,15 @@ Seçenekler: `--masaustu`, `--sure 120` (120 saniye sonra kendiliğinden biter),
 - **Nereden geldi:** adres hangi cevapta geçiyor, o cevabın adresi hangi cevapta geçiyor… Sayfadan videoya giden yol.
   Hiçbir cevapta geçmiyorsa adres sayfadaki JavaScript'te parçalardan kuruluyor ya da şifreli geliyor demektir.
 - Sitenin yaptığı veri istekleri, açılan sayfalar ve çerçeveler, alan adları, başarısız istekler.
+
+## Yazılan plugini denemek (`araclar/dene.js`)
+
+Plugin yazılınca laptopta gerçek siteye karşı denenir (uygulamadaki gibi: süzgeçler, liste, bölümler, video, arama).
+Video da denetlenir: çalma listesi, anahtar ve ilk parça pluginin verdiği başlıklarla istenir.
+
+```bash
+cd ~/02-pluginler && git pull && node araclar/dene.js shortizle
+```
+
+Belirli bir dizi ve bölüm: `node araclar/dene.js shortizle <dizi-kimliği> 3`. Sonuç terminalde ve `kayitlar/dene-….txt`
+dosyasında; dosyayı sohbete yükle. Çerez değerleri dosyaya yazılmaz. Kurulum gerekmez (yalnızca Node).

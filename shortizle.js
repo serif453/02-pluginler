@@ -1,5 +1,5 @@
 /*
- * Shortizle Shorts plugini (02 IPTV, 2026-12-09, 1.0.0). shortizle.com: Türkçe altyazılı / dublajlı kısa dikey diziler
+ * Shortizle Shorts plugini (02 IPTV, 2026-12-09, 1.0.1). shortizle.com: Türkçe altyazılı / dublajlı kısa dikey diziler
  * (DramaWave, ReelShort, NetShort... ~60 platform). Ücretsiz, üyeliksiz (sitenin ayarında abonelik kapalı, içerikler "free").
  * İlk sürüm plugin kaydediciyle (araclar/kaydedici) çıkarıldı: siteye bulut makinesinden erişilemiyor, laptopta denenecek.
  *
@@ -134,7 +134,9 @@ function findList(props) {
     }
     if (Array.isArray(o.data) && ('next_page_url' in o || 'current_page' in o || 'last_page' in o)) {
       var t = o.data.filter(isTitle);
-      if (t.length && (!paged || t.length > paged.items.length)) paged = { items: t, more: !!o.next_page_url || (o.current_page < o.last_page) };
+      if (t.length && (!paged || t.length > paged.items.length)) {
+        paged = { items: t, more: !!o.next_page_url || (o.current_page < o.last_page), total: Number(o.total) >= 0 ? Number(o.total) : -1 };
+      }
     }
     Object.keys(o).forEach(function (k) { if (k !== 'seo' && k !== 'i18n' && k !== 'site') walk(o[k], depth + 1); });
   }
@@ -190,7 +192,9 @@ async function getCatalog(query, pageNo) {
   // Sayfalı liste değilse ikinci sayfa yok sayılır (aynı liste tekrar gelmesin).
   var hasMore = list.more === null ? false : list.more;
   if (list.more === null && pageNo > 1) items = [];
-  return { items: items, hasMore: hasMore, total: -1, debug: debugLine('dizi ' + items.length + (list.more === null ? ' (sayfasız)' : '')) };
+  // Toplam: sitenin sayfalı listesi söylüyorsa (Laravel paginate "total"; simplePaginate söylemez).
+  var total = list.total >= 0 ? list.total : -1;
+  return { items: items, hasMore: hasMore, total: total, debug: debugLine('dizi ' + items.length + (list.more === null ? ' (sayfasız)' : '') + (total >= 0 ? ' · toplam ' + total : ' · toplam yok')) };
 }
 
 /** Dizinin bütün bölümleri, sırayla (sezon, bölüm); yayınlanmamışlar atlanır. */

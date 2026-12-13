@@ -121,7 +121,7 @@
     {
       "id": "dramadunyam",
       "name": "DramaDünyam",
-      "version": "1.0.2",
+      "version": "1.0.3",
       "filename": "dramadunyam.js",
       "supportedTypes": [
         "shorts"
@@ -131,7 +131,7 @@
     {
       "id": "dramadunyamen",
       "name": "DramaDünyam (EN)",
-      "version": "1.0.2",
+      "version": "1.0.3",
       "filename": "dramadunyamen.js",
       "supportedTypes": [
         "shorts"

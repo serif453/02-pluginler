@@ -1,5 +1,5 @@
 /*
- * DramaDünyam Shorts plugini (02 IPTV, 2026-12-06, 1.0.2 — Türkçe).
+ * DramaDünyam Shorts plugini (02 IPTV, 2026-12-13, 1.0.3 — Türkçe).
  * 42 kısa dizi platformunu doğrudan DramaDünyam JSON API uçlarıyla sunar.
  * v1.0.2: QuickJS anlık setTimeout kaynaklı 0 sn zaman aşımı kaldırıldı; Date.now() süre bütçesi, inflight koruması ve 412 bilet kurtarma eklendi.
  */
@@ -803,6 +803,8 @@ async function getPlay(id, episode) {
       noCoalesce: true,
       budget: budget,
       deadlineMs: Math.max(4000, deadline - Date.now()),
+      // 2026-12-13: site ana sayfadan (Referer: /) gelen video isteğini "Erisim yok" (403) diye reddediyor; dizi sayfasından.
+      referer: root() + '/dizi/' + encodeURIComponent(safeId),
       extraHeaders: { 'X-DD-Native-MP4': '1' }
     });
     if (!res.ok || !res.json || typeof res.json !== 'object') break;

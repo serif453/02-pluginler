@@ -1,5 +1,5 @@
 /*
- * Kısa Dizilerim Shorts plugini (02 IPTV, 2026-12-02, 1.0.4). Kısa dikey dizilerin (ReelShort, DramaBox, ShortMax...
+ * Kısa Dizilerim Shorts plugini (02 IPTV, 2026-12-15, 1.0.5). Kısa dikey dizilerin (ReelShort, DramaBox, ShortMax...
  * platformları) Türkçe sitesi. Ücretsiz ve üyeliksiz; bütün bölümler açık (site: "ilk bölümden finale kadar ücretsiz").
  * Her bölüm birden çok kalite verir (1080p / 720p / 480p), bu yüzden oynatıcıda gerçek kalite seçimi olur.
  *
@@ -149,22 +149,48 @@ function parseId(id) {
   return { platform: platform, slug: slug, bookId: slug.split('--').pop() };
 }
 
-async function getEpisodes(id) {
-  var p = parseId(id);
-  if (!p) return { episodes: [], debug: 'kimlik' };
-  var html;
-  try {
-    html = await get('/dizi/' + p.platform + '/' + p.slug);
-  } catch (e) {
-    return { episodes: [], debug: 'bağlantı: ' + String((e && e.message) || e).slice(0, 150) };
-  }
-  var data = html.replace(/\\"/g, '"');
+/** Dizi sayfasındaki bölüm listesi. */
+function readEpisodes(data) {
   var episodes = [], m, re = /\{"index":(\d+),"id":"([^"]*)","title":"([^"]*)"[^}]*\}/g, seen = {};
   while ((m = re.exec(data))) {
     var n = parseInt(m[1], 10);
     if (n >= 1 && !seen[n]) { seen[n] = true; episodes.push({ number: n, title: plain(m[3]) || ('Bölüm ' + n) }); }
   }
-  episodes.sort(function (a, b) { return a.number - b.number; });
+  return episodes.sort(function (a, b) { return a.number - b.number; });
+}
+
+/** Sayfa başlığındaki bölüm sayısı: "DEMİR BABA Türkçe İzle (70 Bölüm) — ReelShort". Yoksa 0. */
+function episodeCount(data) {
+  var m = /<title>[^<]*\((\d+) Bölüm\)/.exec(data);
+  var n = m ? parseInt(m[1], 10) : 0;
+  return n <= 2000 ? n : 0;
+}
+
+async function getEpisodes(id) {
+  var p = parseId(id);
+  if (!p) return { episodes: [], debug: 'kimlik' };
+  var path = '/dizi/' + p.platform + '/' + p.slug, start = Date.now(), data, episodes, note = '';
+  try {
+    data = (await get(path)).replace(/\\"/g, '"');
+  } catch (e) {
+    return { episodes: [], debug: 'bağlantı: ' + String((e && e.message) || e).slice(0, 150) };
+  }
+  episodes = readEpisodes(data);
+  // 1.0.5: site arada bir dizi sayfasını bölüm listesi olmadan veriyor: bir kez daha istenir (ilki çok sürmediyse),
+  // yine yoksa bölümler sayfada yazan sayıdan kurulur (video adresi yalnızca bölüm numarasını ister).
+  if (!episodes.length && last.status === 200 && Date.now() - start < 12000) {
+    try {
+      if (typeof bekle === 'function') await bekle(1000);
+      var again = (await get(path)).replace(/\\"/g, '"');
+      var found = readEpisodes(again);
+      if (found.length) { data = again; episodes = found; note = ' (2. istekte)'; }
+    } catch (e) {}
+  }
+  if (!episodes.length) {
+    var count = episodeCount(data);
+    for (var i = 1; i <= count; i++) episodes.push({ number: i, title: i + '. Bölüm' });
+    if (count) note = ' (sayıdan)';
+  }
   var title = (/"title":"([^"]+)"/.exec(data) || [])[1];
   var platformName = (/"platformName":"([^"]+)"/.exec(data) || [])[1];
   var desc = (/"description":"([^"]*)"/.exec(data) || [])[1];
@@ -174,7 +200,7 @@ async function getEpisodes(id) {
     description: desc ? decode(desc) : '',
     platform: platformName ? decode(platformName) : p.platform,
     episodes: episodes,
-    debug: debugLine('bölüm ' + episodes.length)
+    debug: debugLine('bölüm ' + episodes.length + note)
   };
 }
 

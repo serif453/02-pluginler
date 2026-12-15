@@ -1,5 +1,5 @@
 /*
- * DramaDünyam Shorts plugini (02 IPTV, 2026-12-13, 1.0.3 — Türkçe).
+ * DramaDünyam Shorts plugini (02 IPTV, 2026-12-15, 1.0.4 — Türkçe).
  * 42 kısa dizi platformunu doğrudan DramaDünyam JSON API uçlarıyla sunar.
  * v1.0.2: QuickJS anlık setTimeout kaynaklı 0 sn zaman aşımı kaldırıldı; Date.now() süre bütçesi, inflight koruması ve 412 bilet kurtarma eklendi.
  */
@@ -86,6 +86,7 @@ const ROOT_HOST = 'dramadunyam.com';
 
 const LIMITS = {
   MAX_REQUESTS_PER_CALL: 6,
+  MAX_REQUESTS_PER_PLAY: 8,
   INFLIGHT_STALE_MS: 15000,
   CALL_DEADLINE_MS: 22000,
   TICKET_DEFAULT_TTL_MS: 11 * 60 * 60 * 1000,
@@ -787,18 +788,24 @@ function buildStreamHeaders(streamUrl) {
   return headers;
 }
 
+// Site "yenileniyor" derse yeniden sormadan önceki beklemeler (ms). bekle() uygulamada yoksa beklemeden sorulur.
+const PLAY_WAITS = [1200, 1500, 2000, 2500, 3000];
+
 async function getPlay(id, episode) {
   const safeId = sanitizeShortsId(id);
   const epNum = parseInt(episode, 10);
   if (!safeId || !(epNum >= 1)) return [];
 
   const deadline = Date.now() + 20000;
-  const budget = createBudget(LIMITS.MAX_REQUESTS_PER_CALL);
+  const budget = createBudget(LIMITS.MAX_REQUESTS_PER_PLAY);
   const playPath = withLang('/play/' + encodeURIComponent(safeId) + '/' + encodeURIComponent(epNum));
 
   let data = null;
-  for (let attempt = 0; attempt < 3 && budget.canSpend(1); attempt++) {
-    if (attempt > 0 && Date.now() >= deadline) break;
+  for (let attempt = 0; attempt < PLAY_WAITS.length + 1 && budget.canSpend(1); attempt++) {
+    if (attempt > 0) {
+      if (typeof bekle === 'function') await bekle(PLAY_WAITS[attempt - 1]);
+      if (Date.now() >= deadline) break;
+    }
     const res = await apiGet(playPath, {
       noCoalesce: true,
       budget: budget,
@@ -814,7 +821,8 @@ async function getPlay(id, episode) {
       data = j;
       break;
     }
-    if (j.hazirlaniyor || j.mesgul) {
+    // 2026-12-15: bir süredir istenmeyen bölümde 202 {hata:"yenileniyor", retry_after:1}; birkaç saniye sonra video gelir.
+    if (j.hazirlaniyor || j.mesgul || j.hata === 'yenileniyor' || res.status === 202) {
       continue;
     }
     break;

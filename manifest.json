@@ -37,7 +37,7 @@
     {
       "id": "kisadizilerim",
       "name": "Kısa Dizilerim",
-      "version": "1.0.4",
+      "version": "1.0.5",
       "filename": "kisadizilerim.js",
       "supportedTypes": [
         "shorts"
@@ -121,7 +121,7 @@
     {
       "id": "dramadunyam",
       "name": "DramaDünyam",
-      "version": "1.0.3",
+      "version": "1.0.4",
       "filename": "dramadunyam.js",
       "supportedTypes": [
         "shorts"
@@ -131,7 +131,7 @@
     {
       "id": "dramadunyamen",
       "name": "DramaDünyam (EN)",
-      "version": "1.0.3",
+      "version": "1.0.4",
       "filename": "dramadunyamen.js",
       "supportedTypes": [
         "shorts"
